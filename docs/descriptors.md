@@ -8,6 +8,12 @@ Notation: `X` is an atom label from the spec, `Y` a %Vbur radius (default 2.0 to
 `lp2`, ... above it; kept for the ranks in `homo_lumo_rank_range`). Every per-conformer descriptor
 below appears four times in the aggregated CSV (`_min`, `_max`, `_lowE`, `_boltz`).
 
+Site labels can carry geometry, not only identity: with the spec's `trans` block `H1` is the
+hydride trans to `N2` and `H2` the one trans to `N1`, and with `hemisphere` `N2` is the bulkier
+donor. Those meanings hold for the shape the `geometry` block declares (e.g. square planar,
+`tau4 <= 0.3`); conformers outside it are `geometry_rejected` and their columns below are left
+empty. See [descriptor_pipeline.md](descriptor_pipeline.md#geometry-gate-the-geometry-block).
+
 :white_check_mark: implemented and covered by the regression tests. :hourglass: implemented, not
 enabled in the shipped specs. :x: not implemented yet.
 

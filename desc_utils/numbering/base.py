@@ -17,6 +17,7 @@ STATUS_FAILED = "failed"                  # backend raised (no match, missing fi
 STATUS_ELEMENT_MISMATCH = "element_mismatch"
 STATUS_INCONSISTENT = "inconsistent"      # conformers of one molecule disagree
 STATUS_TOPOLOGY = "topology_changed"      # numbering.topology: the geometry is another species than the graph
+STATUS_GEOMETRY = "geometry_rejected"     # the geometry block: the centre is too far from the declared shape
 
 
 class NoMatch(Exception):

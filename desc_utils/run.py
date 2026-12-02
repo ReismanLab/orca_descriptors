@@ -87,16 +87,26 @@ def _existing_output(spec: Spec, key: str) -> Path:
     return today
 
 
-def _report_check(df: pd.DataFrame, df_num: pd.DataFrame, spec: Spec) -> Path:
+def _report_check(df: pd.DataFrame, df_num: pd.DataFrame, spec: Spec,
+                  numbered: pd.DataFrame | None = None) -> Path:
     """Warn about the conformers that need a look and write them to ``output.check_csv``.
 
     The run is never stopped for them: their descriptors are simply missing or NaN, and the
     aggregation flags the molecule (``all_conformers_completed``). The file is only there when
     there is something to look at; today's copy from an earlier run is removed otherwise.
+    ``numbered`` is the numbering table before the prune: the prune takes the conformers that are
+    not numbered cleanly out of the per-conformer table, and they are listed from it instead.
     """
     from desc_utils.extract import conformers_to_check
 
     path = _resolve(_output_name(spec, "check_csv"))
+    if numbered is not None and "numbering_status" in numbered.columns:
+        key = lambda p: str(p).replace("\\", "/").rstrip("/")  # noqa: E731
+        have = set(df["path"].map(key)) if "path" in df.columns else set()
+        extra = numbered[(numbered["numbering_status"] != "ok") & ~numbered["path"].map(key).isin(have)]
+        cols = [c for c in ["path", "numbering_status", "numbering_notes"] if c in extra.columns]
+        if len(extra):
+            df = pd.concat([df, extra[cols]], ignore_index=True)
     bad = conformers_to_check(df, df_num)
     if len(bad) == 0:
         if path.exists():
@@ -183,6 +193,54 @@ def _report_empty_columns(df, spec) -> None:
           file=sys.stderr)
 
 
+def _record_path(spec: Spec, tag: str) -> Path:
+    """Where a pass's per-conformer record goes: beside the numbering table, `tag` in place of
+    `atom_numbering_results`, or appended when the spec named the table differently (a plain
+    replace would then return the numbering table's own path and overwrite it)."""
+    name = _output_name(spec, "numbering_csv")
+    if "atom_numbering_results" in name:
+        name = name.replace("atom_numbering_results", tag)
+    else:
+        stem, dot, ext = name.rpartition(".")
+        name = f"{stem}_{tag}.{ext}" if dot else f"{name}_{tag}"
+    return _resolve(name)
+
+
+def _apply_geometry(spec, df_num, args, repo_root):
+    """The geometry gate: conformers whose centre is not the shape the labels assume.
+
+    After numbering (which already applied `numbering.topology`) and before the hemisphere and
+    trans passes, which label sites by geometric relations that only hold for that shape. A
+    failing conformer becomes `geometry_rejected` and keeps its row, so `usable_rows` drops it
+    from extraction while the check report and the record still list it. Written back over
+    the numbering csv like the passes after it, so the table on disk says which rows are used.
+    """
+    cfg = spec.geometry
+    if not cfg.get("enabled"):
+        return df_num
+    from desc_utils import geometry as geo
+
+    df_num, record = geo.gate(df_num, cfg, geometry_file=spec.data["geometry_file"],
+                              index_base=int(spec.numbering.get("index_base", 1)))
+    out = _record_path(spec, "geometry")
+    record.to_csv(out, index=False, encoding="utf-8")
+    table = _resolve(_output_name(spec, "numbering_csv"))
+    if table.exists():
+        df_num.to_csv(table, index=False, encoding="utf-8")
+    info = geo.summary(record)
+    index = geo.SHAPES[cfg["shape"]].index
+    print(f"geometry: {info['n_rejected']} of {info['n_conformers']} conformers geometry_rejected "
+          f"({index} more than {cfg['max_deviation']:g} from {cfg['shape']}); "
+          f"{info['n_checked']} measured, {info['n_unchecked']} not measurable; record in {out}")
+    if info["n_failed"] > info["n_rejected"]:
+        # measured as off-shape but already excluded by another check (topology_changed, ...)
+        print(f"geometry: {info['n_failed'] - info['n_rejected']} further conformer(s) off-shape "
+              f"but already excluded by another check; their status is kept")
+    if info["largest_deviation_passed"] is not None:
+        print(f"geometry: largest {index} deviation kept {info['largest_deviation_passed']:.3f}")
+    return df_num
+
+
 def _apply_hemisphere(spec, df_num, args, repo_root):
     """BUNNY's N1/N2 convention, applied to the numbering table before anything reads it.
 
@@ -198,8 +256,7 @@ def _apply_hemisphere(spec, df_num, args, repo_root):
 
     df_num, record = hs.relabel(df_num, cfg, molecule_column=spec.data["molecule_id_column"],
                                 geometry_file=spec.data["geometry_file"])
-    out = _resolve(_output_name(spec, "numbering_csv")).with_name(
-        _output_name(spec, "numbering_csv").replace("atom_numbering_results", "hemisphere"))
+    out = _record_path(spec, "hemisphere")
     record.to_csv(out, index=False, encoding="utf-8")
     # Written back, not kept in memory: the numbering table on disk is what the modelling
     # app reads to mark the site atom in 3D, so a table saying N1 is one atom beside a
@@ -238,8 +295,7 @@ def _apply_trans(spec, df_num, args, repo_root):
 
     df_num, record = tr.relabel(df_num, cfg, geometry_file=spec.data["geometry_file"],
                                 index_base=int(spec.numbering.get("index_base", 1)))
-    out = _resolve(_output_name(spec, "numbering_csv")).with_name(
-        _output_name(spec, "numbering_csv").replace("atom_numbering_results", "trans"))
+    out = _record_path(spec, "trans")
     record.to_csv(out, index=False, encoding="utf-8")
     table = _resolve(_output_name(spec, "numbering_csv"))
     if table.exists():
@@ -255,11 +311,46 @@ def _apply_trans(spec, df_num, args, repo_root):
         # a complex far from square planar has no trans pair at all, so those conformers
         # keep their match-order labels and the column means nothing chemical on them
         print(f"trans: {info['n_undecided'] - info['n_without_numbering']} conformer(s) "
-              f"have no trans pair and keep their match-order labels")
+              f"have no trans pair and keep their match-order labels "
+              f"({info['n_partner_mismatch']} with a pair atom opposite another ligand)")
     return df_num
 
 
-def _apply_prune(spec, df_num, args, repo_root):
+def _conformer_counts(spec, numbered, prune_record, agg=None):
+    """Per molecule, how many conformers were left out and why: written to ``output.conformer_counts_csv``
+    (every molecule, including those with no conformer described) and, when ``agg`` is given, merged
+    into the aggregated table right after ``n_conformers``. Returns ``agg``."""
+    from desc_utils.aggregate import CONFORMER_COUNT_COLUMNS, conformer_counts
+
+    mol = spec.data["molecule_id_column"]
+    counts = conformer_counts(numbered, prune_record, mol)
+    out = _resolve(_output_name(spec, "conformer_counts_csv"))
+    counts.to_csv(out, index=False, encoding="utf-8")
+    tot = counts.drop(columns=[mol]).sum()
+    none = counts[counts["n_conformers_described"] == 0][mol].tolist()
+    print(f"conformers: {int(tot['n_conformers_described'])} of {int(tot['n_conformers_total'])} described; "
+          f"left out: {int(tot['n_topology_changed'])} topology_changed, {int(tot['n_geometry_rejected'])} "
+          f"geometry_rejected, {int(tot['n_numbering_failed'])} other numbering failures, "
+          f"{int(tot['n_above_energy_window'])} above the energy window, {int(tot['n_duplicates'])} RMSD "
+          f"duplicates, {int(tot['n_no_energy'])} without an energy; per molecule in {out}")
+    if none:
+        print(f"conformers: {len(none)} molecule(s) have no conformer described and no aggregated row: "
+              f"{', '.join(str(m) for m in none)}")
+    if agg is None:
+        return None
+    group_by = spec.aggregate["group_by"]
+    if group_by != mol or group_by not in agg.columns:
+        return agg
+    agg = agg.merge(counts[[mol, *CONFORMER_COUNT_COLUMNS]], on=mol, how="left")
+    cols = list(agg.columns)
+    if "n_conformers" in cols:
+        rest = [c for c in cols if c not in CONFORMER_COUNT_COLUMNS]
+        at = rest.index("n_conformers") + 1
+        agg = agg[rest[:at] + list(CONFORMER_COUNT_COLUMNS) + rest[at:]]
+    return agg
+
+
+def _apply_prune(spec, df_num, args, repo_root, records: dict | None = None):
     """The prune block, between numbering and extraction, with its record written beside the tables.
 
     Pruning here rather than after extraction is not only cheaper: `aggregate` would otherwise have
@@ -276,11 +367,14 @@ def _apply_prune(spec, df_num, args, repo_root):
                             geometry_file=spec.data["geometry_file"], jobs=jobs)
     out = _resolve(_output_name(spec, "pruning_csv"))
     record.to_csv(out, index=False, encoding="utf-8")
+    if records is not None:
+        records["prune"] = record
     info = pr.summary(record, int(cfg.get("max_automorphisms", pr.MAX_AUTOMORPHISMS)))
     print(f"prune: {info['n_kept']} of {info['n_conformers']} conformers kept "
           f"(window {cfg.get('energy_window_kcal_mol')} kcal/mol dropped {info['n_above_energy_window']}, "
           f"RMSD {cfg.get('rmsd_threshold_angstrom')} A dropped {info['n_duplicates']}, "
-          f"{info['n_without_energy']} had no energy); record in {out}")
+          f"{info['n_without_energy']} had no energy, {info['n_not_numbered']} not numbered cleanly "
+          f"and left out); record in {out}")
     if info["molecules_at_automorphism_cap"]:
         # their heavy-atom graph has more symmetries than were tried, so their count is an upper
         # bound and can move by a conformer or two with the RDKit version
@@ -298,9 +392,13 @@ def cmd_extract(args) -> int:
     # every row, including the badly numbered ones: run_extraction keeps their metadata and skips the engines
     df_num = read_numbering_table(_resolve(args.numbering) if args.numbering else _existing_output(spec, "numbering_csv"),
                                   spec, usable=False)
+    df_num = _apply_geometry(spec, df_num, args, REPO_ROOT)
     df_num = _apply_hemisphere(spec, df_num, args, REPO_ROOT)
     df_num = _apply_trans(spec, df_num, args, REPO_ROOT)
-    df_num = _apply_prune(spec, df_num, args, REPO_ROOT)
+    numbered = df_num
+    records: dict = {}
+    df_num = _apply_prune(spec, df_num, args, REPO_ROOT, records)
+    _conformer_counts(spec, numbered, records.get("prune"))
     families = args.families.split(",") if args.families else None
     df = run_extraction(spec, df_num, repo_root=REPO_ROOT, families=families,
                         overwrite_xyz_json=args.overwrite_xyz_json, jobs=args.jobs)
@@ -308,7 +406,7 @@ def cmd_extract(args) -> int:
     df.to_csv(out, index=False)
     print(f"wrote {out}  rows={len(df)}  columns={df.shape[1]}")
     _report_empty_columns(df, spec)
-    _report_check(df, df_num, spec)
+    _report_check(df, df_num, spec, numbered=numbered)
     return 0
 
 
@@ -340,21 +438,25 @@ def cmd_all(args) -> int:
         num_out = _resolve(_output_name(spec, "numbering_csv"))
         write_numbering_table(df_num, num_out)
         print(f"wrote {num_out}  rows={len(df_num)}  status={df_num['numbering_status'].value_counts().to_dict()}")
+    df_num = _apply_geometry(spec, df_num, args, REPO_ROOT)
     df_num = _apply_hemisphere(spec, df_num, args, REPO_ROOT)
     df_num = _apply_trans(spec, df_num, args, REPO_ROOT)
-    df_num = _apply_prune(spec, df_num, args, REPO_ROOT)
+    numbered = df_num
+    records: dict = {}
+    df_num = _apply_prune(spec, df_num, args, REPO_ROOT, records)
     df = run_extraction(spec, df_num, repo_root=REPO_ROOT, jobs=args.jobs)
     per_conf = _resolve(_output_name(spec, "per_conformer_csv"))
     df.to_csv(per_conf, index=False)
     print(f"wrote {per_conf}  rows={len(df)}  columns={df.shape[1]}")
     _report_empty_columns(df, spec)
     agg = aggregate_conformers(df, spec)
+    agg = _conformer_counts(spec, numbered, records.get("prune"), agg)
     if _use_filter(spec, args):
         agg, _ = apply_filter(agg, spec)
     out = _resolve(_aggregated_name(spec))
     agg.to_csv(out, index=False)
     print(f"wrote {out}  rows={len(agg)}  columns={agg.shape[1]}")
-    _report_check(df, df_num, spec)
+    _report_check(df, df_num, spec, numbered=numbered)
     return 0
 
 

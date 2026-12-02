@@ -139,6 +139,16 @@ DEFAULTS: dict[str, Any] = {
     # NOT stage 5: stage 5 decides which conformers get a job and is hashed into the library's
     # identity, this decides which of the ones it already holds are described, and is a property of
     # the descriptor run - the same library may legitimately be extracted twice under two windows.
+    # The shape the site labels assume (desc_utils.geometry). Runs after numbering and before
+    # the hemisphere / trans passes: a conformer whose centre is further than `max_deviation`
+    # from `shape` (in the shape's index: tau4 for 4 donors, tau5 for 5) is `geometry_rejected`.
+    "geometry": {
+        "enabled": False,
+        "centre": "Ni",
+        "donors": ["H1", "H2", "N1", "N2"],
+        "shape": "square_planar",
+        "max_deviation": 0.3,
+    },
     # BUNNY's N1/N2 convention, applied to the numbering table after numbering. See
     # desc_utils/hemisphere.py for why it is a per-molecule post-pass and not an
     # `orient` rule, and where each number comes from.
@@ -165,6 +175,11 @@ DEFAULTS: dict[str, Any] = {
         # below this the complex has no trans pair and the conformer keeps its
         # match-order labels rather than being given an invented assignment
         "min_margin_degrees": 20.0,
+        # each atom of the pair must then have its trans_to donor as its trans partner: the
+        # one of `ligands` (null = the pair and trans_to) at the largest L-M-L angle, at
+        # least this many degrees. null = the margin test alone (the pass before 2026-12).
+        "min_trans_angle_degrees": 150.0,
+        "ligands": None,
     },
     "prune": {
         "enabled": False,
@@ -192,6 +207,9 @@ DEFAULTS: dict[str, Any] = {
         # written by `extract` / `all` whenever the prune block is enabled: one row per conformer,
         # kept or dropped, so the counts in the library's provenance can be checked afterwards
         "pruning_csv": "{date}_{name}_pruning.csv",
+        # written by `extract` / `all`: one row per molecule, how many conformers it had and why each
+        # one not described was left out (numbering, geometry, energy window, RMSD duplicate)
+        "conformer_counts_csv": "{date}_{name}_conformer_counts.csv",
     },
 }
 
@@ -216,6 +234,7 @@ class Spec:
     prune: dict
     hemisphere: dict
     trans: dict
+    geometry: dict
     filter: dict
     output: dict
     path: Path | None = None
@@ -709,6 +728,41 @@ def _validate_hemisphere(cfg, numbering, labels, problems) -> dict:
         problems.append("hemisphere.radius must be a positive number of angstrom")
     return out
 
+def _validate_geometry(cfg, labels, problems) -> dict:
+    """The geometry block. The donors must be distinct labels, as many as the shape's index needs."""
+    from desc_utils.geometry import SHAPES
+
+    out = _merge_defaults(cfg, DEFAULTS["geometry"])
+    unknown = [k for k in (cfg or {}) if k not in DEFAULTS["geometry"]]
+    if unknown:
+        problems.append(f"geometry: unknown key(s) {unknown}; "
+                        f"allowed: {sorted(DEFAULTS['geometry'])}")
+    if not out.get("enabled"):
+        return out
+    shape = out.get("shape")
+    donors = list(out.get("donors") or [])
+    if shape not in SHAPES:
+        problems.append(f"geometry.shape {shape!r} is not one of {sorted(SHAPES)}; "
+                        f"six-coordinate shapes need a continuous shape measure, not yet implemented")
+    elif len(donors) != SHAPES[shape].n_donors:
+        problems.append(f"geometry.donors: {shape} is measured by {SHAPES[shape].index}, "
+                        f"defined for {SHAPES[shape].n_donors} donors; got {len(donors)}")
+    if len(set(donors)) != len(donors):
+        problems.append("geometry.donors: a donor is listed twice")
+    if out.get("centre") in donors:
+        problems.append("geometry: the centre cannot be one of its own donors")
+    named = [out.get("centre")] + donors
+    unknown = sorted({l for l in named if l and l not in labels})
+    if unknown:
+        problems.append(f"geometry: unknown atom label(s) {unknown}; "
+                        f"declare them under the numbering `roles`")
+    v = out.get("max_deviation")
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or not 0 < v <= 1:
+        problems.append(f"geometry.max_deviation must be a number in (0, 1] (the index runs "
+                        f"0..1 between ideal shapes), got {v!r}")
+    return out
+
+
 def _validate_trans(cfg, labels, problems) -> dict:
     """The trans block. Every label it names must be one the numbering produces."""
     out = _merge_defaults(cfg, DEFAULTS["trans"])
@@ -727,11 +781,23 @@ def _validate_trans(cfg, labels, problems) -> dict:
                         "same order as `pairs[0]`")
     if len(pairs) == 1 and len(pairs[0]) == 2 and len(ref) == 2 and set(pairs[0]) & set(ref):
         problems.append("trans: a label cannot be trans to itself")
-    named = [out.get("centre")] + [l for p in pairs for l in p] + ref
+    ligands = out.get("ligands")
+    if ligands is not None:
+        ligands = list(ligands)
+        missing = [l for l in [l for p in pairs for l in p] + ref if l not in ligands]
+        if missing:
+            problems.append(f"trans.ligands must include the pair and trans_to; missing {missing}")
+        if out.get("centre") in ligands:
+            problems.append("trans.ligands: the centre is not one of its own ligands")
+    named = [out.get("centre")] + [l for p in pairs for l in p] + ref + list(ligands or [])
     unknown = sorted({l for l in named if l and l not in labels})
     if unknown:
         problems.append(f"trans: unknown atom label(s) {unknown}; "
                         f"declare them under the numbering `roles`")
+    t = out.get("min_trans_angle_degrees")
+    if t is not None and (isinstance(t, bool) or not isinstance(t, (int, float))
+                          or not 90 < t <= 180):
+        problems.append(f"trans.min_trans_angle_degrees must be in (90, 180] or null, got {t!r}")
     try:
         if not 0 < float(out["min_margin_degrees"]) < 180:
             raise ValueError
@@ -859,6 +925,7 @@ def validate_spec(raw: Mapping[str, Any], path: Path | None = None) -> Spec:
     hemisphere = _validate_hemisphere(raw.get("hemisphere"), numbering,
                                       set(labels), problems)
     trans = _validate_trans(raw.get("trans"), set(labels), problems)
+    geometry = _validate_geometry(raw.get("geometry"), set(labels), problems)
     filt = _merge_defaults(raw.get("filter"), DEFAULTS["filter"])
     output = _validate_output(raw.get("output"), problems)
 
@@ -867,7 +934,7 @@ def validate_spec(raw: Mapping[str, Any], path: Path | None = None) -> Spec:
     return Spec(
         name=name, data=data, atoms=atoms, numbering=numbering, orca=orca,
         descripytor=descripytor, aggregate=aggregate, prune=prune, hemisphere=hemisphere,
-        trans=trans,
+        trans=trans, geometry=geometry,
         filter=filt, output=output,
         path=path, raw=dict(raw),
     )

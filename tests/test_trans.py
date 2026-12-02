@@ -104,3 +104,108 @@ def test_the_spec_refuses_a_label_that_is_trans_to_itself():
     _validate_trans({"enabled": True, "pairs": [["H1", "H2"]], "trans_to": ["H1", "N1"]},
                     {"Ni", "H1", "H2", "N1", "N2"}, problems)
     assert any("trans to itself" in p for p in problems)
+
+
+# ---------------------------------------------------------------- trans partners (octahedral)
+#
+# The margin test alone asks only "which hydride is further from N2". In an octahedral
+# complex the one that is NOT opposite N2 need not be opposite N1 either - it can sit
+# opposite a third ligand - and the margin test would still name it "trans to N1".
+
+OCT_SYM = ["Ni", "N", "N", "H", "H", "Cl", "Cl"]
+OCT_CFG = dict(CFG, min_trans_angle_degrees=150.0,
+               ligands=["H1", "H2", "N1", "N2", "X1", "X2"])
+
+
+def _oct_row(tmp_path, xyz, conf, h1=4, h2=5):
+    folder = tmp_path / "OCT" / conf
+    folder.mkdir(parents=True, exist_ok=True)
+    lines = [str(len(OCT_SYM)), "energy=-1.0"]
+    lines += [f"{s} {x:.8f} {y:.8f} {z:.8f}" for s, (x, y, z) in zip(OCT_SYM, xyz)]
+    (folder / "geometry.xyz").write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return {"path": str(folder), "xyz_name": "geometry", "inchikey": "OCT",
+            "Ni": 1, "N1": 2, "N2": 3, "H1": h1, "H2": h2, "X1": 6, "X2": 7}
+
+
+# N1 on +x, N2 on -y, the hydrides on +y and -x (each opposite one donor), X1/X2 on +-z
+OCT = np.array([[0, 0, 0], [1.9, 0, 0], [0, -1.9, 0], [0, 1.5, 0], [-1.5, 0, 0],
+                [0, 0, 2.2], [0, 0, -2.2]], float)
+# the same, but the second hydride moved to +z, opposite X2 (moved to -z) and cis to N1
+OCT_FAC = np.array([[0, 0, 0], [1.9, 0, 0], [0, -1.9, 0], [0, 1.5, 0], [0, 0, 1.5],
+                    [-2.2, 0, 0], [0, 0, -2.2]], float)
+
+
+def test_an_octahedral_complex_with_each_hydride_opposite_a_donor_is_labelled(tmp_path):
+    rows = [_oct_row(tmp_path, OCT, "a"), _oct_row(tmp_path, OCT, "b", h1=5, h2=4)]
+    out, record = tr.relabel(pd.DataFrame(rows), OCT_CFG, geometry_file="geometry.xyz")
+    assert list(out["H1"]) == [4, 4] and list(out["H2"]) == [5, 5]
+    assert record["decided"].all() and list(record["swapped"]) == [False, True]
+    assert list(record["partner_first"]) == ["N2", "N2"]
+    assert list(record["partner_second"]) == ["N1", "N1"]
+    assert record["angle_second_to_partner"].min() == pytest.approx(180.0)
+
+
+@pytest.mark.parametrize("ligands", [None, ["H1", "H2", "N1", "N2", "X1", "X2"]])
+def test_a_hydride_opposite_a_third_ligand_is_not_named_after_a_donor(tmp_path, ligands):
+    """The margin test passes here (180 against 90 degrees to N2), so the old pass named
+    the +z hydride "H2, trans to N1" although it is opposite a chloride. Whether or not
+    the chlorides are labelled ligands, no donor is opposite it, so it stays undecided."""
+    cfg = dict(OCT_CFG, ligands=ligands)
+    out, record = tr.relabel(pd.DataFrame([_oct_row(tmp_path, OCT_FAC, "a", h1=5, h2=4)]),
+                             cfg, geometry_file="geometry.xyz")
+    assert not record["decided"].iloc[0] and not record["swapped"].iloc[0]
+    assert out["H1"].iloc[0] == 5 and out["H2"].iloc[0] == 4          # untouched
+    assert "not trans to N2/N1" in record["reason"].iloc[0]
+    assert record["margin"].iloc[0] == pytest.approx(90.0)
+    assert tr.summary(record)["n_partner_mismatch"] == 1
+    if ligands:
+        assert record["partner_second"].iloc[0] == "X2"
+
+
+def test_the_partner_check_can_be_switched_off(tmp_path):
+    """`min_trans_angle_degrees: null` is the margin test alone, as before 2026-12."""
+    cfg = dict(OCT_CFG, min_trans_angle_degrees=None)
+    out, record = tr.relabel(pd.DataFrame([_oct_row(tmp_path, OCT_FAC, "a", h1=5, h2=4)]),
+                             cfg, geometry_file="geometry.xyz")
+    assert record["decided"].iloc[0] and record["swapped"].iloc[0]
+
+
+def test_square_planar_records_the_partners(tmp_path):
+    """The partner check adds nothing on a square-planar complex: same labels, now with
+    the evidence in the record."""
+    cfg = dict(CFG, min_trans_angle_degrees=150.0, ligands=None)
+    out, record = tr.relabel(pd.DataFrame([_row(tmp_path, h1=5, h2=4)]), cfg,
+                             geometry_file="geometry.xyz")
+    assert out["H1"].iloc[0] == 4 and record["decided"].iloc[0]
+    assert (record["partner_first"].iloc[0], record["partner_second"].iloc[0]) == ("N2", "N1")
+
+
+@pytest.mark.parametrize("block, fragment", [
+    ({"ligands": ["H1", "N1", "N2"]}, "must include the pair and trans_to"),
+    ({"ligands": ["H1", "H2", "N1", "N2", "Q9"]}, "unknown atom label"),
+    ({"min_trans_angle_degrees": 90}, "min_trans_angle_degrees"),
+    ({"min_trans_angle_degrees": 181}, "min_trans_angle_degrees"),
+])
+def test_the_spec_refuses_a_bad_partner_block(block, fragment):
+    from desc_utils.spec import _validate_trans
+
+    problems = []
+    _validate_trans({"enabled": True, **block}, {"Ni", "H1", "H2", "N1", "N2"}, problems)
+    assert any(fragment in p for p in problems)
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA, ""])
+def test_a_missing_label_of_any_kind_is_no_numbering_not_a_crash(tmp_path, missing):
+    """Regression: a label column with gaps (rows the topology filter left unlabelled) can be
+    nullable Int64, and `pd.NA == ""` is NA, so the old `or` chain raised "boolean value of NA
+    is ambiguous" and killed every extraction job. The row must be undecided instead."""
+    assert tr._indices({"Ni": 1, "H1": missing}, ["Ni", "H1"], 1) is None
+    rows = [_row(tmp_path, h1=4, h2=5, conf="a"), _row(tmp_path, h1=5, h2=4, conf="b")]
+    rows[1]["H1"] = missing
+    df = pd.DataFrame(rows)
+    if missing is pd.NA:
+        df["H1"] = df["H1"].astype("Int64")
+    out, record = tr.relabel(df, CFG, geometry_file="geometry.xyz")
+    assert list(record["decided"]) == [True, False]
+    assert "no complete numbering" in record["reason"].iloc[1]
+    assert tr.summary(record)["n_without_numbering"] == 1

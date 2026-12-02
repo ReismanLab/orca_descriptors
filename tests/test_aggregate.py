@@ -51,3 +51,55 @@ def test_aggregate_conformers_excludes_label_columns_and_adds_folder():
     assert agg.loc[0, "inchikey_folder"] == "DATA/x/M1"
     assert "A_min" not in agg.columns and "charge_NBO_A_boltz" in agg.columns
     assert agg.loc[0, "charge_NBO_A_boltz"] == pytest.approx(0.2)
+
+
+def test_aggregate_conformers_ignores_rows_not_numbered_cleanly():
+    """A flagged conformer has no descriptors: counted, it inflates n_conformers, and as the lowest
+    in energy it would make every `_lowE` NaN."""
+    df = pd.DataFrame({
+        "path": ["DATA/x/M1/conf_1", "DATA/x/M1/conf_2", "DATA/x/M1/conf_3"], "inchikey": ["M1"] * 3,
+        "SCF_energy": [-1.1, -1.0, -1.0], "charge_NBO_A": [np.nan, 0.1, 0.3], "smiles": ["s"] * 3,
+        "numbering_status": ["topology_changed", "ok", "ok"],
+    })
+    agg = aggregate_conformers(df, SPEC)
+    assert agg.loc[0, "n_conformers"] == 2
+    assert agg.loc[0, "charge_NBO_A_lowE"] == pytest.approx(0.1)
+
+
+def test_a_molecule_with_no_clean_conformer_is_absent_from_the_aggregate():
+    df = pd.DataFrame({
+        "path": ["DATA/x/M1/conf_1", "DATA/x/M2/conf_1"], "inchikey": ["M1", "M2"],
+        "SCF_energy": [-1.0, -2.0], "charge_NBO_A": [np.nan, 0.2], "smiles": ["s", "t"],
+        "numbering_status": ["topology_changed", "ok"],
+    })
+    agg = aggregate_conformers(df, SPEC)
+    assert list(agg["inchikey"]) == ["M2"]
+
+
+def test_conformer_counts_say_why_each_conformer_was_left_out():
+    """Each conformer is counted once, by the first stage that removed it, and what is left is the
+    aggregated table's n_conformers. A molecule with nothing described still gets its row."""
+    from desc_utils.aggregate import conformer_counts
+
+    numbered = pd.DataFrame({
+        "path": [f"M{m}/conf_{i}" for m, i in [(1, 1), (1, 2), (1, 3), (1, 4), (1, 5), (1, 6), (2, 1)]],
+        "inchikey": ["M1"] * 6 + ["M2"],
+        "numbering_status": ["ok", "ok", "ok", "topology_changed", "geometry_rejected", "failed",
+                             "topology_changed"],
+    })
+    record = numbered[["path", "inchikey"]].copy()
+    record["prune_status"] = ["kept", "above_energy_window", "duplicate", "not_numbered", "not_numbered",
+                              "not_numbered", "not_numbered"]
+    c = conformer_counts(numbered, record, "inchikey").set_index("inchikey")
+    assert c.loc["M1"].to_dict() == {
+        "n_conformers_total": 6, "n_topology_changed": 1, "n_geometry_rejected": 1, "n_numbering_failed": 1,
+        "n_above_energy_window": 1, "n_duplicates": 1, "n_no_energy": 0, "n_conformers_described": 1}
+    assert c.loc["M2", "n_conformers_described"] == 0 and c.loc["M2", "n_topology_changed"] == 1
+
+
+def test_conformer_counts_without_a_prune():
+    from desc_utils.aggregate import conformer_counts
+
+    numbered = pd.DataFrame({"inchikey": ["M1", "M1"], "numbering_status": ["ok", "topology_changed"]})
+    c = conformer_counts(numbered, None, "inchikey").iloc[0]
+    assert c["n_conformers_described"] == 1 and c["n_above_energy_window"] == 0
