@@ -78,7 +78,9 @@ A spec has these sections:
 | `descriptors.orca` | Four families with label lists: `xyz` (atoms, bonds, angles, dihedrals, `handed_dihedrals` (dihedral times the handedness of a stereocentre, see `docs/descriptors.md`), [quadrants](#quadrant-and-octant-frames), `vbur_radii`), `charges`, `nbo` (`homo_lumo_rank_range`, `nbo_block_index`, `spin`), `redox` (Fukui `prefixes`, `nbo_block_map`). |
 | `descriptors.descripytor` | DescriPyTor "Schema B" keys with label tuples: `charges`, `charge_diff`, `sterimol`, `bond_length`, `bond_angle`, `stretching_vibration`, `bending_vibration`, `dipole`, plus thresholds, `radii`, `drop_atoms`. |
 | `aggregate` | `group_by`, `energy_column` (defaults to `numbering.energy.column`), `temperature_K`, `kB_hartree_per_K`, `stats`, `carry_first`. |
+| `geometry` | The shape the site labels assume (`shape`, `donors` around `centre`, `max_deviation` in tau4 / tau5); a conformer further from it is `geometry_rejected`. Off by default. See [Geometry gate](#geometry-gate-the-geometry-block). |
 | `hemisphere` | How `N1`/`N2` are told apart: by SMARTS match order (off, the default) or by BUNNY's steric convention (on). See [Donor labelling](#donor-labelling-the-hemisphere-block). |
+| `trans` | Which labels of a pair sit opposite which donors (`H1` trans to `N2`, `H2` to `N1`), by L-M-L angle, per conformer. Off by default. See [Trans labelling](#trans-labelling-the-trans-block). |
 | `prune` | Which conformers of the finished library are described: `energy_window_kcal_mol` (per molecule) and `rmsd_threshold_angstrom` (heavy-atom RMSD, lowest-energy conformer kept), on `energy_column`. Off by default. Not stage 5 — see [stages/5_pruning.md](stages/5_pruning.md#the-other-prune-choosing-conformers-of-a-library-that-is-already-computed). |
 | `filter` | Every option of `filter_numeric_descriptors`, plus `metal_label` (the metal label, or `null` for organic molecules). |
 | `output` | File names of the three stage outputs and of `check_csv`, the list of conformers to look at; `{date}` and `{name}` are filled in at run time. |
@@ -122,7 +124,7 @@ cannot run on an xyz; when none of them is requested the tables carry no `orca_j
 `inchikey`, `SCF_energy`, `smiles`, `smiles_noH` (implicit hydrogens),
 annotator columns (e.g. `ligand_class`), `numbering_backend`,
 `numbering_status` (`ok`, `incomplete`, `failed`, `element_mismatch`, `inconsistent`,
-`topology_changed`) and `numbering_notes`. The table is a plain CSV so it can be inspected or corrected
+`topology_changed`, `geometry_rejected`) and `numbering_notes`. The table is a plain CSV so it can be inspected or corrected
 by hand; rows whose status is not `ok` are skipped downstream.
 
 ### Quadrant and octant frames
@@ -150,6 +152,46 @@ Octant columns are the only descriptors whose value depends on the ligand's hand
 reflection permutes the eight labels, and which permutation depends on this frame. Record
 it wherever the library's metadata lives, or the columns cannot be transferred to a mirror
 image later.
+
+### Geometry gate (the `geometry` block)
+
+The labels after numbering carry geometric claims: `H1` is the hydride opposite `N2`, the
+octant frame puts `N1`/`N2` in the coordination plane. They hold for the shape the library
+was built as and for nothing else. `numbering.topology` removes the conformers that became
+another species; this block states the shape and removes the ones that kept their bonds but
+left it (a twist towards tetrahedral, a seesaw).
+
+```yaml
+geometry:
+  enabled: true
+  centre: Ni
+  donors: [H1, H2, N1, N2]     # as many as the shape's index is defined for
+  shape: square_planar         # square_planar | tetrahedral (tau4), square_pyramidal | trigonal_bipyramidal (tau5)
+  max_deviation: 0.3           # |index - ideal|: tau4 <= 0.3 here; 1 - tau4 <= 0.3 for tetrahedral
+```
+
+The index is metal-agnostic and computed from the labelled donors only: Houser's
+`tau4 = (360 - a - b) / 141` with `a`, `b` the two largest of the six L-M-L angles (0 square
+planar, 1 tetrahedral, ~0.43 seesaw), or Addison's `tau5 = (b - a) / 60` over the ten angles
+of a five-coordinate centre (0 square pyramidal, 1 trigonal bipyramidal). Six-coordinate
+shapes need a continuous shape measure, which is not implemented yet: it is one function in
+`desc_utils.geometry.INDICES` and its shapes in `SHAPES`, and the spec and the gate take it
+from there.
+
+A conformer outside `max_deviation` becomes `geometry_rejected`, with the measured value in
+`numbering_notes`, so it is skipped downstream like any other status but keeps its row (and
+appears in `conformers_to_check`). A conformer already flagged by another check
+(`topology_changed`, `incomplete`, ...) is measured and recorded but keeps its status; one
+that cannot be measured (a missing label, an unreadable geometry) is recorded with the reason
+and left alone. The gate owns its status: run again with a looser `max_deviation` on the
+written-back table and a conformer it rejected goes back to `ok`.
+
+It runs after numbering and before the hemisphere and trans passes, writes the corrected
+numbering table back like they do, and writes `<date>_<name>_geometry.csv`. On the nih2 g-xTB
+libraries (48.7k numbered conformers, before the topology check) tau4 has a median of 0.05
+and a 99.9th percentile of 0.15; two conformers are above 0.3. After `numbering.topology`
+on the DFT libraries every kept conformer is at or below 0.18, so with 0.3 the gate removes
+nothing today: it is the stated assumption, and the safety net for the next complex.
 
 ### Donor labelling (the `hemisphere` block)
 
@@ -198,6 +240,39 @@ the label is close to arbitrary - harmless, because the descriptors on the two s
 then near-equal too. Measured on the 114-molecule `nih2` set: 69 PyOx held out, 45 decided,
 22 swapped, and 37 of the 38 two-donor ligands are constitutionally symmetric, so their
 labels come from 3D alone.
+
+### Trans labelling (the `trans` block)
+
+The SMARTS stages number the two hydrides in match order, i.e. their position in the xyz.
+`trans.enabled: true` names them by the donor each one sits opposite, per conformer, after
+the hemisphere pass has fixed `N1`/`N2`:
+
+```yaml
+trans:
+  enabled: true
+  centre: Ni
+  pairs: [[H1, H2]]              # H1 is the one trans to trans_to[0]
+  trans_to: [N2, N1]
+  min_margin_degrees: 20         # the two H-Ni-N2 angles must differ by this much
+  min_trans_angle_degrees: 150   # and each H's trans partner must be its donor, at least this far round
+  ligands: null                  # trans-partner candidates; null = the pair and trans_to
+```
+
+The decision is two tests. The **margin**: the hydride at the larger angle from
+`trans_to[0]` becomes `pairs[0][0]`, unless the two angles are within `min_margin_degrees`
+(no trans pair: tetrahedral, five-coordinate), when the conformer is undecided and keeps its
+labels. The **partner**: each atom of the pair must have its `trans_to` donor as its trans
+partner, the ligand of `ligands` at the largest L-M-L angle, at least
+`min_trans_angle_degrees`. In a square-planar complex the partner test adds nothing (on the
+48.7k nih2 g-xTB conformers it changed no label and no decision), but in an octahedral one
+the hydride cis to `N2` can sit opposite a third ligand rather than `N1`, and the margin test
+alone would name it "trans to N1". List the other ligands in `ligands` to see who its partner
+is in the record; the conformer is undecided whether or not they are listed.
+`min_trans_angle_degrees: null` is the margin test alone.
+
+The pass writes `<date>_<name>_trans.csv` (`decided`, `swapped`, the two angles and their
+`margin`, each atom's `partner_*` and `angle_*_to_partner`, and the `reason` when undecided)
+and the corrected table back over the numbering csv.
 
 ### Connectivity check (`numbering.topology`)
 
@@ -277,6 +352,8 @@ metal 4f Rydbergs, core orbitals, anisotropic NMR terms, NHO φ/θ angles, near-
 | `<date>_<name>_combined_descriptors.csv` | conformer | `orca_job_status` (`completed`, `running`, `failed`; `unknown` for files condensed before 2026-09-23, `missing` for a folder with no file), `n_conformer_folders` of its molecule, what its ORCA job cost (`orca_run_time_s`, `orca_nprocs`, `orca_cpu_hours`, `orca_step_<step>_s` per compound step; empty for files condensed before 2026-10-02), then every descriptor of both engines, columns named by label (`charge_NBO_Ni`, `%Vbur_atom_Ni_radius_3.5`, `B1_Ni-N1`, ...) |
 | `<date>_<name>_descriptors.csv` | molecule | the spreadsheet: `inchikey`, `smiles`, `smiles_noH` (implicit hydrogens), `n_conformers` (rows aggregated), `n_conformers_completed`, `n_conformer_folders` (folders on disk), `all_conformers_completed` (`True` / `False`; empty when a status is `unknown`), `dft_cpu_hours` and `dft_<step>_cpu_hours` (core-hours of the molecule's ORCA jobs, summed; the ensemble's cost is in `orcadesc cost --csv`, joinable on `inchikey`), then `<descriptor>_min`, `_max`, `_lowE` (lowest-energy conformer) and `_boltz` (Boltzmann average at `temperature_K`); every descriptor is kept unless `--filter` is given |
 | `<date>_<name>_hemisphere.csv` | molecule | only with `hemisphere.enabled`: `decided`, `swapped`, the `north`/`south` buried volumes, the `conformer` they were measured on, the `ligand_class`, and a `reason` when the molecule was not decided |
+| `<date>_<name>_geometry.csv` | conformer | only with `geometry.enabled`: the `shape`, its `index` (`tau4`, `tau5`) and measured `value`, the `deviation` from the ideal against `max_deviation`, `checked`, `passed`, `numbering_status_before` / `numbering_status`, and a `reason` when rejected or not measured |
+| `<date>_<name>_trans.csv` | conformer | only with `trans.enabled`: `decided`, `swapped`, the angles to `trans_to[0]` and their `margin`, each atom's trans `partner_*` and its angle, and a `reason` when undecided |
 | `<date>_<name>_pruning.csv` | conformer | only with `prune.enabled`: `prune_status` (`kept`, `above_energy_window`, `duplicate`, `no_energy`), `prune_delta_e_kcal_mol`, and for a duplicate the `prune_leader` it collapsed onto with `prune_rmsd_to_leader` |
 | `<date>_<name>_conformers_to_check.csv` | conformer needing a look | only written when there is one (today's copy is removed otherwise): `path`, `reason`, `numbering_status`, `numbering_notes`, `orca_job_status` |
 

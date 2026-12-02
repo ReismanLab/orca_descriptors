@@ -183,6 +183,54 @@ def _report_empty_columns(df, spec) -> None:
           file=sys.stderr)
 
 
+def _record_path(spec: Spec, tag: str) -> Path:
+    """Where a pass's per-conformer record goes: beside the numbering table, `tag` in place of
+    `atom_numbering_results`, or appended when the spec named the table differently (a plain
+    replace would then return the numbering table's own path and overwrite it)."""
+    name = _output_name(spec, "numbering_csv")
+    if "atom_numbering_results" in name:
+        name = name.replace("atom_numbering_results", tag)
+    else:
+        stem, dot, ext = name.rpartition(".")
+        name = f"{stem}_{tag}.{ext}" if dot else f"{name}_{tag}"
+    return _resolve(name)
+
+
+def _apply_geometry(spec, df_num, args, repo_root):
+    """The geometry gate: conformers whose centre is not the shape the labels assume.
+
+    After numbering (which already applied `numbering.topology`) and before the hemisphere and
+    trans passes, which label sites by geometric relations that only hold for that shape. A
+    failing conformer becomes `geometry_rejected` and keeps its row, so `usable_rows` drops it
+    from extraction while the check report and the record still list it. Written back over
+    the numbering csv like the passes after it, so the table on disk says which rows are used.
+    """
+    cfg = spec.geometry
+    if not cfg.get("enabled"):
+        return df_num
+    from desc_utils import geometry as geo
+
+    df_num, record = geo.gate(df_num, cfg, geometry_file=spec.data["geometry_file"],
+                              index_base=int(spec.numbering.get("index_base", 1)))
+    out = _record_path(spec, "geometry")
+    record.to_csv(out, index=False, encoding="utf-8")
+    table = _resolve(_output_name(spec, "numbering_csv"))
+    if table.exists():
+        df_num.to_csv(table, index=False, encoding="utf-8")
+    info = geo.summary(record)
+    index = geo.SHAPES[cfg["shape"]].index
+    print(f"geometry: {info['n_rejected']} of {info['n_conformers']} conformers geometry_rejected "
+          f"({index} more than {cfg['max_deviation']:g} from {cfg['shape']}); "
+          f"{info['n_checked']} measured, {info['n_unchecked']} not measurable; record in {out}")
+    if info["n_failed"] > info["n_rejected"]:
+        # measured as off-shape but already excluded by another check (topology_changed, ...)
+        print(f"geometry: {info['n_failed'] - info['n_rejected']} further conformer(s) off-shape "
+              f"but already excluded by another check; their status is kept")
+    if info["largest_deviation_passed"] is not None:
+        print(f"geometry: largest {index} deviation kept {info['largest_deviation_passed']:.3f}")
+    return df_num
+
+
 def _apply_hemisphere(spec, df_num, args, repo_root):
     """BUNNY's N1/N2 convention, applied to the numbering table before anything reads it.
 
@@ -255,7 +303,8 @@ def _apply_trans(spec, df_num, args, repo_root):
         # a complex far from square planar has no trans pair at all, so those conformers
         # keep their match-order labels and the column means nothing chemical on them
         print(f"trans: {info['n_undecided'] - info['n_without_numbering']} conformer(s) "
-              f"have no trans pair and keep their match-order labels")
+              f"have no trans pair and keep their match-order labels "
+              f"({info['n_partner_mismatch']} with a pair atom opposite another ligand)")
     return df_num
 
 
@@ -298,6 +347,7 @@ def cmd_extract(args) -> int:
     # every row, including the badly numbered ones: run_extraction keeps their metadata and skips the engines
     df_num = read_numbering_table(_resolve(args.numbering) if args.numbering else _existing_output(spec, "numbering_csv"),
                                   spec, usable=False)
+    df_num = _apply_geometry(spec, df_num, args, REPO_ROOT)
     df_num = _apply_hemisphere(spec, df_num, args, REPO_ROOT)
     df_num = _apply_trans(spec, df_num, args, REPO_ROOT)
     df_num = _apply_prune(spec, df_num, args, REPO_ROOT)
@@ -340,6 +390,7 @@ def cmd_all(args) -> int:
         num_out = _resolve(_output_name(spec, "numbering_csv"))
         write_numbering_table(df_num, num_out)
         print(f"wrote {num_out}  rows={len(df_num)}  status={df_num['numbering_status'].value_counts().to_dict()}")
+    df_num = _apply_geometry(spec, df_num, args, REPO_ROOT)
     df_num = _apply_hemisphere(spec, df_num, args, REPO_ROOT)
     df_num = _apply_trans(spec, df_num, args, REPO_ROOT)
     df_num = _apply_prune(spec, df_num, args, REPO_ROOT)
