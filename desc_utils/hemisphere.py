@@ -68,15 +68,25 @@ def relabel(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: st
     out = df.copy()
     rows = []
     for mol, g in df.groupby(molecule_column, sort=False):
-        cls = str(g[class_col].iloc[0]) if class_col and class_col in g.columns else ""
+        # only cleanly numbered conformers speak for the molecule: a topology_changed or
+        # geometry_rejected one carries no class, so reading the first row blindly missed
+        # skip_classes (a PyOx molecule got N1/N2 swapped), and as the lowest in energy it
+        # would decide N1/N2 from a structure the library does not describe
+        clean = g[g["numbering_status"] == "ok"] if "numbering_status" in g.columns else g
+        cls = ""
+        if class_col and class_col in g.columns:
+            known = clean[class_col].dropna()
+            if known.empty:
+                known = g[class_col].dropna()
+            cls = str(known.iloc[0]) if len(known) else ""
         if cls in skip:
             rows.append({"molecule": mol, "ligand_class": cls, "decided": False,
                          "reason": f"ligand_class {cls!r} keeps its own convention",
                          "swapped": False, "north": None, "south": None,
                          "conformer": None})
             continue
-        e = pd.to_numeric(g[energy_col], errors="coerce")
-        usable = g[e.notna() & g[[centre, first, second]].notna().all(axis=1)]
+        e = pd.to_numeric(clean[energy_col], errors="coerce")
+        usable = clean[e.notna() & clean[[centre, first, second]].notna().all(axis=1)]
         if usable.empty:
             rows.append({"molecule": mol, "ligand_class": cls, "decided": False,
                          "reason": "no conformer has both an energy and a full numbering",

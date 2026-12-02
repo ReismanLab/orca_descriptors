@@ -122,3 +122,25 @@ def test_a_molecule_with_no_usable_energy_is_recorded_not_silently_kept(tmp_path
     assert "energy" in record["reason"].iloc[0]
     assert hs.summary(record)["n_undecided"] == 1
     assert hs.summary(record)["n_swapped"] == 0, "an undecided molecule is not a swap"
+
+
+def test_the_class_comes_from_a_clean_conformer_not_the_first_row(tmp_path):
+    """A topology_changed conformer carries no class. Read from the first row blindly, a PyOx
+    molecule lost its exemption and had N1/N2 swapped by sterics."""
+    flagged = _geometry("N1", tmp_path, conf="conf_1", energy=-1.5) | {
+        "ligand_class": None, "numbering_status": "topology_changed"}
+    clean = _geometry("N1", tmp_path, conf="conf_2", energy=-1.0) | {
+        "ligand_class": "pyox", "numbering_status": "ok"}
+    out, record = _run(pd.DataFrame([flagged, clean]))
+    assert record["ligand_class"].iloc[0] == "pyox"
+    assert not record["swapped"].iloc[0]
+    assert (out["N1"] == clean["N1"]).all()
+
+
+def test_a_flagged_conformer_never_decides_n1_n2(tmp_path):
+    """The lowest-energy conformer decides, but only among the ones the library describes."""
+    flagged = _geometry("N2", tmp_path, conf="conf_1", energy=-1.5) | {"numbering_status": "topology_changed"}
+    clean = _geometry("N1", tmp_path, conf="conf_2", energy=-1.0) | {"numbering_status": "ok"}
+    _, record = _run(pd.DataFrame([flagged, clean]))
+    assert record["conformer"].iloc[0] == clean["path"]
+    assert record["swapped"].iloc[0], "the clean conformer has its bulk over N1, so it is swapped"

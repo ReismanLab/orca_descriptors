@@ -221,3 +221,39 @@ def test_nothing_is_reported_when_every_descriptor_column_has_a_value(capsys):
     df = pd.DataFrame({"path": ["a"], "inchikey": ["M"], "%Vbur_atom_Ni_radius_3.5": [41.2]})
     _report_empty_columns(df, SimpleNamespace(labels=["Ni"]))
     assert capsys.readouterr().err == ""
+
+
+ROTATED = _rotated(GEOM) + np.array([[0.0, 0.0, 0.0], [0.0, 0.0, 0.0], [0.0, 0.0, 0.9],
+                                     [0.0, 0.0, 0.0], [0.0, 0.0, 0.0]])   # a different conformer
+
+
+def test_a_conformer_not_numbered_cleanly_neither_anchors_the_window_nor_survives(tmp_path):
+    """A topology_changed sigma-complex has no descriptors. As the molecule's lowest energy it
+    would push the real conformers out of the window; kept, it would reach the per-conformer
+    table, where `aggregate` counts it and takes `_lowE` from it."""
+    df = _table(tmp_path, [("conf_1", GEOM, -100.0200),       # the H2 complex, 12.5 kcal/mol lower
+                           ("conf_2", GEOM, -100.0000),
+                           ("conf_3", ROTATED, -99.9950)])
+    df["numbering_status"] = ["topology_changed", "ok", "ok"]
+    keep, record = _run(df, energy_window_kcal_mol=6.0, rmsd_threshold_angstrom=0.01)
+    assert list(keep["path"].str[-6:]) == ["conf_2", "conf_3"]
+    flagged = record[record["path"].str.endswith("conf_1")].iloc[0]
+    assert flagged["prune_status"] == pr.NOT_NUMBERED
+    # delta-E is against the described minimum, so the window is the described conformers'
+    assert record[record["path"].str.endswith("conf_2")]["prune_delta_e_kcal_mol"].iloc[0] == pytest.approx(0.0)
+    assert pr.summary(record)["n_not_numbered"] == 1
+
+
+def test_a_conformer_not_numbered_cleanly_does_not_lead_an_rmsd_cluster(tmp_path):
+    """Same geometry, lower energy, but flagged: it must not absorb the described copy as its duplicate."""
+    df = _table(tmp_path, [("conf_1", GEOM, -100.0001), ("conf_2", GEOM, -100.0000)])
+    df["numbering_status"] = ["geometry_rejected", "ok"]
+    keep, record = _run(df, rmsd_threshold_angstrom=0.01)
+    assert list(keep["path"].str[-6:]) == ["conf_2"]
+    assert record[record["path"].str.endswith("conf_2")]["prune_status"].iloc[0] == pr.KEPT
+
+
+def test_a_table_without_a_numbering_status_is_pruned_as_before(tmp_path):
+    df = _table(tmp_path, [("conf_1", GEOM, -100.0), ("conf_2", GEOM, -99.98)])
+    keep, record = _run(df, energy_window_kcal_mol=6.0)
+    assert len(keep) == 1 and pr.NOT_NUMBERED not in set(record["prune_status"])

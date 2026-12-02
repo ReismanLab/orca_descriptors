@@ -48,6 +48,10 @@ KEPT = "kept"
 ABOVE_WINDOW = "above_energy_window"
 DUPLICATE = "duplicate"
 NO_ENERGY = "no_energy"
+NOT_NUMBERED = "not_numbered"  # numbering_status is not ok (topology_changed, geometry_rejected, failed...)
+
+# the numbering's clean status, as in desc_utils.numbering.base (not imported: that pulls in RDKit)
+STATUS_OK = "ok"
 
 
 # --------------------------------------------------------------------------- geometry
@@ -268,7 +272,17 @@ def prune(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: str,
                        f"table; it has {list(df.columns)[:8]}...")
     out = df.reset_index(drop=True).copy()
     e = pd.to_numeric(out[energy_column], errors="coerce")
-    emin = e.groupby(out[molecule_column]).transform("min")
+    # Only the conformers the library describes take part. One that is not cleanly numbered
+    # (a topology_changed sigma-complex, a geometry_rejected one, a failed match) has no
+    # descriptors, so it must not set the molecule's energy minimum - a lower-lying H2 complex
+    # would push the real conformers out of the window - nor lead an RMSD cluster, nor reach
+    # the per-conformer table, where `aggregate` would count it and take `_lowE` from it.
+    # Its delta-E is still recorded, against the described minimum.
+    if "numbering_status" in out.columns:
+        described = out["numbering_status"].eq(STATUS_OK)
+    else:  # a legacy table without a status column: every row was usable
+        described = pd.Series(True, index=out.index)
+    emin = e.where(described).groupby(out[molecule_column]).transform("min")
     out["prune_delta_e_kcal_mol"] = (e - emin) * HARTREE_TO_KCAL
     out["prune_status"] = KEPT
     out["prune_leader"] = ""
@@ -279,6 +293,7 @@ def prune(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: str,
     if window is not None:
         above = (out["prune_delta_e_kcal_mol"] > float(window)) & e.notna()
         out.loc[above, "prune_status"] = ABOVE_WINDOW
+    out.loc[~described, "prune_status"] = NOT_NUMBERED
 
     if threshold is not None:
         alive = out[out["prune_status"] == KEPT]
@@ -333,4 +348,5 @@ def summary(record: pd.DataFrame, max_automorphisms: int = MAX_AUTOMORPHISMS) ->
         "n_above_energy_window": int(counts.get(ABOVE_WINDOW, 0)),
         "n_duplicates": int(counts.get(DUPLICATE, 0)),
         "n_without_energy": int(counts.get(NO_ENERGY, 0)),
+        "n_not_numbered": int(counts.get(NOT_NUMBERED, 0)),
     }

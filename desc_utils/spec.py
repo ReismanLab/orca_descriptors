@@ -207,6 +207,9 @@ DEFAULTS: dict[str, Any] = {
         # written by `extract` / `all` whenever the prune block is enabled: one row per conformer,
         # kept or dropped, so the counts in the library's provenance can be checked afterwards
         "pruning_csv": "{date}_{name}_pruning.csv",
+        # written by `extract` / `all`: one row per molecule, how many conformers it had and why each
+        # one not described was left out (numbering, geometry, energy window, RMSD duplicate)
+        "conformer_counts_csv": "{date}_{name}_conformer_counts.csv",
     },
 }
 

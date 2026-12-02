@@ -41,6 +41,42 @@ _STEP_COLUMN = re.compile(r"^orca_step_(.+)_s$")
 COMPLETENESS_COLUMNS = ("n_conformers_completed", "n_conformer_folders", "all_conformers_completed")
 
 
+#: per-molecule counts of what happened to its conformers (:func:`conformer_counts`), after ``n_conformers``
+CONFORMER_COUNT_COLUMNS = ("n_conformers_total", "n_topology_changed", "n_geometry_rejected",
+                           "n_numbering_failed", "n_above_energy_window", "n_duplicates", "n_no_energy")
+
+
+def conformer_counts(numbered: pd.DataFrame, prune_record: pd.DataFrame | None,
+                     molecule_column: str) -> pd.DataFrame:
+    """One row per molecule: how many conformers it had and why each one not described was left out.
+
+    ``numbered`` is the numbering table after the geometry, hemisphere and trans passes (every
+    conformer, ``numbering_status`` set); ``prune_record`` the prune's per-conformer record, or
+    None when the spec prunes nothing. Each conformer is counted once, by the first stage that
+    removed it: numbering (``topology_changed``, ``geometry_rejected``, any other non-ok status as
+    ``n_numbering_failed``), then the prune (energy window, RMSD duplicate, no energy).
+    ``n_conformers_described`` is what is left, the ``n_conformers`` of the aggregated table.
+    Molecules with no described conformer are kept here, although they have no aggregated row.
+    """
+    status = numbered["numbering_status"] if "numbering_status" in numbered.columns \
+        else pd.Series("ok", index=numbered.index)
+    df = pd.DataFrame({molecule_column: numbered[molecule_column].values, "status": status.values})
+    out = df.groupby(molecule_column).size().rename("n_conformers_total").to_frame()
+    for col, mask in (("n_topology_changed", df["status"] == "topology_changed"),
+                      ("n_geometry_rejected", df["status"] == "geometry_rejected"),
+                      ("n_numbering_failed", ~df["status"].isin(["ok", "topology_changed", "geometry_rejected"]))):
+        out[col] = mask.groupby(df[molecule_column]).sum().reindex(out.index, fill_value=0)
+    for col, value in (("n_above_energy_window", "above_energy_window"), ("n_duplicates", "duplicate"),
+                       ("n_no_energy", "no_energy")):
+        if prune_record is not None and len(prune_record):
+            m = prune_record["prune_status"] == value
+            out[col] = m.groupby(prune_record[molecule_column]).sum().reindex(out.index, fill_value=0)
+        else:
+            out[col] = 0
+    out["n_conformers_described"] = out["n_conformers_total"] - out[list(CONFORMER_COUNT_COLUMNS[1:])].sum(axis=1)
+    return out.astype(int).reset_index()
+
+
 def is_cost_column(name: str) -> bool:
     """Aggregated cost column: ``dft_cpu_hours`` or ``dft_<step>_cpu_hours`` (see :func:`cost_summary`)."""
     return name == "dft_cpu_hours" or (name.startswith("dft_") and name.endswith("_cpu_hours"))
@@ -163,6 +199,11 @@ def aggregate_conformers(df: pd.DataFrame, spec: Spec) -> pd.DataFrame:
             df[group_by] = df["inchikey_folder"].str.rsplit("/", n=1).str[-1]
     if group_by not in df.columns:
         raise KeyError(f"aggregate.group_by column {group_by!r} not found in the per-conformer table")
+    if "numbering_status" in df.columns:
+        # a conformer that is not numbered cleanly has no descriptors: counted in n_conformers it
+        # inflates the count, and as the lowest in energy it would make every _lowE NaN. The prune
+        # already leaves them out; this covers a spec without one, and older per-conformer tables.
+        df = df[df["numbering_status"] == "ok"]
     carry = list(cfg.get("carry_first", []))
     if "inchikey_folder" in df.columns and "inchikey_folder" not in carry:
         carry.insert(0, "inchikey_folder")
@@ -194,7 +235,8 @@ def apply_filter(agg: pd.DataFrame, spec: Spec) -> tuple[pd.DataFrame, dict]:
     """Run ``filter_numeric_descriptors`` and re-attach the non-numeric metadata columns."""
     from desc_utils.data_extraction import filter_numeric_descriptors
 
-    cost = [c for c in agg.columns if is_cost_column(c)]   # bookkeeping: kept, but not a descriptor to filter
+    # bookkeeping: kept, but not a descriptor to filter
+    cost = [c for c in agg.columns if is_cost_column(c) or c in CONFORMER_COUNT_COLUMNS]
     filtered, report = filter_numeric_descriptors(agg.drop(columns=cost), **filter_kwargs_from_spec(spec))
     meta = [c for c in ["smiles", spec.aggregate["group_by"], "inchikey_folder", "ligand_class", "n_conformers",
                         *COMPLETENESS_COLUMNS, *cost]
