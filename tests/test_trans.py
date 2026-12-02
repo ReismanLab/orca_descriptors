@@ -192,3 +192,20 @@ def test_the_spec_refuses_a_bad_partner_block(block, fragment):
     problems = []
     _validate_trans({"enabled": True, **block}, {"Ni", "H1", "H2", "N1", "N2"}, problems)
     assert any(fragment in p for p in problems)
+
+
+@pytest.mark.parametrize("missing", [None, np.nan, pd.NA, ""])
+def test_a_missing_label_of_any_kind_is_no_numbering_not_a_crash(tmp_path, missing):
+    """Regression: a label column with gaps (rows the topology filter left unlabelled) can be
+    nullable Int64, and `pd.NA == ""` is NA, so the old `or` chain raised "boolean value of NA
+    is ambiguous" and killed every extraction job. The row must be undecided instead."""
+    assert tr._indices({"Ni": 1, "H1": missing}, ["Ni", "H1"], 1) is None
+    rows = [_row(tmp_path, h1=4, h2=5, conf="a"), _row(tmp_path, h1=5, h2=4, conf="b")]
+    rows[1]["H1"] = missing
+    df = pd.DataFrame(rows)
+    if missing is pd.NA:
+        df["H1"] = df["H1"].astype("Int64")
+    out, record = tr.relabel(df, CFG, geometry_file="geometry.xyz")
+    assert list(record["decided"]) == [True, False]
+    assert "no complete numbering" in record["reason"].iloc[1]
+    assert tr.summary(record)["n_without_numbering"] == 1

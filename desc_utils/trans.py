@@ -59,7 +59,7 @@ def _indices(row, labels, base: int):
     out = []
     for l in labels:
         v = row.get(l)
-        if v is None or (isinstance(v, float) and np.isnan(v)) or v == "":
+        if v is None or (not isinstance(v, str) and pd.isna(v)) or v == "":
             return None
         out.append(int(float(v)) - base)
     return out
