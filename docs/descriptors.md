@@ -111,6 +111,53 @@ classes need the one-centre hybrids that `desc_utils.condense` records since thi
 condensed file is read from the ORCA output beside it, else re-run
 `python -m desc_utils.condense --root <library_dir> --overwrite` on the cluster.
 
+Every chemically named extraction also writes `<conf>/nbo_keys.json`: for each column stem
+(`LP_p_Cl`, `BD_pi_Ca_Cipso_alpha`...) the NBO numbers, spin, energy and occupancy of the NBOs it
+summarises, with the atom map it was resolved against. A viewer (the modelling app) uses it to draw the
+NBO behind a column without re-deriving the naming.
+
+#### p orbitals in a neighbour frame (`nbo.p_frames`, either naming)
+
+NBO labels an atom's p NAOs along the input axes, so `nao_X_Val-2p` (px), `_2` (py) and `_3` (pz) are
+different directions in every conformer. `p_frames: [{centre: Ca, plane: [Ha, Calk, Cipso], y_atom: Cipso}]`
+re-expresses each p shell of the centre in a frame: x normal to the plane of the three `plane` atoms,
+y from the centre towards `y_atom` projected into that plane, z = x × y. Columns
+`nao_<centre>_<Type>-<n>p<x|y|z>_frame_occupancy` (alpha + beta) and, open shell, `..._frame_spin`
+(alpha − beta). For a planar radical, `nao_Ca_Val-2px_frame_spin` is the spin in the p orbital
+perpendicular to its three neighbours.
+
+The off-diagonal px/py/pz elements are needed (occupancy along u is u·P·u), and the NAO occupancy table
+does not print them. Rerun NBO on the converged singlepoint orbitals with no new SCF:
+
+```
+! <singlepoint method, basis and solvent> NBO MORead NoIter
+%moinp "singlepoint_in.gbw"          # a copy of singlepoint.gbw
+%nbo NBOKEYLIST = "$NBO DMNAO $END" end
+* xyzfile <charge> <multiplicity> optimization.xyz
+```
+
+`python -m desc_utils.nao_frame dmnao.out` keeps the p blocks per spin, and the geometry they belong
+to, in `<conf>/nao_pblocks.json`. A conformer without it gets `nbo_pframe_error`.
+
+Checked on a benzylic radical (B3LYP-D4/def2-TZVP(-f), CPCM(THF)), against a full SCF + NBO on the
+geometry rotated so the normal is x:
+- **perpendicular 2p from the projection:** 0.92826 occupancy, +0.61345 spin;
+- **2px NAO of the rotated run:** 0.92819 occupancy, +0.61349 spin.
+
+These agree to the four decimals DMNAO prints. About 40 s to 2 min per conformer on 4 cores.
+
+#### Shipping orbitals (`desc_utils.orbital_subset`)
+
+`python -m desc_utils.orbital_subset <conf> ...` cuts `singlepoint.json` (`jsongbwfile true`) and
+`singlepoint_nbo.json` (`cp singlepoint.nbo singlepoint_nbo.gbw && orca_2json singlepoint_nbo.gbw`) in
+place to what a viewer draws:
+- **MOs:** from 10 below the HOMO to 10 above the LUMO, per spin;
+- **NBOs:** every NBO named in `nbo_keys.json`, ±1.
+
+Each kept orbital records its position in the full list (`Index`, with `Subset: true`).
+Coefficients are rounded to 6 significant figures. On nih2 wB97M-V/def2-TZVP (736 functions) the files
+go from ~19 MB to ~0.4 MB each per conformer, and the cubes the modelling app draws are unchanged.
+
 - HOMO and LUMO energies (eV, from the singlepoint MOs): `HOMO_energy`, `LUMO_energy` :white_check_mark:
 - Other frontier orbital descriptors (gap, orbital coefficients) :x: not implemented yet
 

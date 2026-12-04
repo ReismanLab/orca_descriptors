@@ -1,0 +1,154 @@
+# Secondary (hetero)benzylic chlorides: Ar-CH(Cl)-R.
+#
+# Labels (see `atoms`): the Cl-C(C)(c) fragment
+#   Cl     the chlorine
+#   Ca     the benzylic (alpha) carbon bearing Cl
+#   Calk   the alkyl carbon on Ca (CH3, the n-propyl CH2, or the ring CH2 / CMe2 of the fused cases)
+#   Cipso  the aromatic ring atom bearing Ca
+#   Xortho a ring atom ortho to Cipso, used only for the Cl-Ca-Cipso-Xortho dihedral:
+#          the ring N when one is ortho (2-pyridyl, pyrazinyl, pyrimidinyl, quinolinyl, ...);
+#          else the ortho C next to the ring N (3-pyridyl: C2, not C4);
+#          else (4-pyridyl, both ortho C equivalent by ring position) the lower-numbered ortho C.
+# The ring itself is not labelled, so 2-, 3- and 4-pyridyl, pyrazinyl, pyrimidinyl, quinolinyl and
+# isoquinolinyl all number the same way.
+#
+# Library: DATA/BnCl_molassembler_rot30 (configs/benzyl_chlorides.yaml on the cluster, inputs/BnCl.txt):
+# molassembler rot30 search, UMA-refined, 8 kcal/mol window, ORCA B3LYP-D4/def2-TZVP(-f) CPCM(THF).
+#
+# Conventions
+#   - Every SMARTS must be quoted: '#' starts a YAML comment, so [#6] would be cut off.
+#   - Terms below are written with labels; order matters where the descriptor is directional.
+#   - Indices in the numbering table are 1-based.
+#
+# Run:  python -m desc_utils.run all --spec specs/BnCl_molassembler_rot30.yaml --jobs 0
+name: BnCl_molassembler_rot30
+spec_version: 1
+
+data:
+  root: DATA/BnCl_molassembler_rot30
+  layout: molecule/conformer          # <root>/<InChIKey>/conf_N/
+  conformer_glob: "conf_*"
+  geometry_file: optimization.xyz
+  molecule_id_column: inchikey
+  condensed_file: orca_condensed.json
+
+atoms:                                # order = column order in the numbering table
+  Cl: Cl
+  Ca: C
+  Calk: C
+  Cipso: C
+  Xortho: null                        # N or C, see the header
+
+numbering:
+  backend: smarts
+  index_base: 1
+  consistency: per_molecule
+  smarts:
+    match_selection: lowest_indices   # deterministic if a molecule ever carries two benzylic chlorides
+    stages:
+      # Positions: 0 Cl, 1 Ca, 2 Calk, 3 Cipso, 4 Xortho. Only an sp3 Cl-bearing carbon matches, so the
+      # aryl chloride of ClC(C)c1ccnc(Cl)c1 is never taken. Pattern 1 needs RDKit to have perceived the
+      # ring as aromatic; pattern 2 only relies on connectivity (three-coordinate ring carbon).
+      - name: benzyl_chloride
+        smarts:
+          - "[Cl]-[#6X4](-[#6X4])-[#6;a]:[a]"
+          - "[Cl]-[#6X4](-[#6X4])-[#6X3;R]~[!#1;R;!X4]"
+        roles: {Cl: 0, Ca: 1, Calk: 2, Cipso: 3, Xortho: 4}
+        required: true
+      # Later stages override Xortho only, so the most specific match wins.
+      # Stage 2: no ortho N, but an ortho C next to a ring N (3-pyridyl -> C2).
+      - name: ortho_next_to_N
+        smarts: "[Cl]-[#6X4](-[#6X4])-[#6;a]:[#6;a]:[#7;a]"
+        roles: {Xortho: 4}
+        required: false
+      # Stage 3: the ring N itself is ortho (2-pyridyl, pyrazinyl, pyrimidinyl, 2-/1-(iso)quinolinyl,
+      # the fused tetrahydroquinoline / cyclopenta[b]pyridine cases).
+      - name: ortho_N
+        smarts: "[Cl]-[#6X4](-[#6X4])-[#6;a]:[#7;a]"
+        roles: {Xortho: 4}
+        required: false
+  orient: []
+  annotators: []
+  smiles:
+    source: registry                  # molecule_registry.json, written by `orcadesc submit`
+    mode: whole_molecule
+  energy:
+    basename: singlepoint             # SCF energy of the singlepoint job (from orca_condensed.json)
+    column: SCF_energy
+
+descriptors:
+  orca:
+    xyz:                              # morfeus on optimization.xyz
+      atoms: [Cl, Ca, Calk, Cipso]
+      bonds: &bonds
+        - [Ca, Cl]
+        - [Ca, Calk]
+        - [Ca, Cipso]
+      angles: &angles
+        - [Cl, Ca, Calk]
+        - [Cl, Ca, Cipso]
+        - [Calk, Ca, Cipso]
+      dihedrals:
+        - [Cl, Ca, Cipso, Xortho]     # signed, -180..180: C-Cl bond relative to the ring plane, N side
+      # Ca is a stereocentre and the ensembles are one enantiomer per molecule, R for some molecules
+      # and S for others, so the raw sign above means opposite things in different molecules.
+      # Dihed_Cl_Ca_Cipso_Xortho_handed reports every molecule in the hand where
+      # (Cl-Ca).((Calk-Ca)x(Cipso-Ca)) > 0; Handedness_Ca_Cl_Calk_Cipso holds the +1/-1 applied.
+      # Model on the _handed column.
+      handed_dihedrals:
+        - {atoms: [Cl, Ca, Cipso, Xortho], chirality: [Ca, Cl, Calk, Cipso]}
+      quadrants: []
+      vbur_radii: [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0]
+      use_cached_json: true
+    charges: {atoms: [Cl, Ca, Calk, Cipso], basename: singlepoint}
+    # NBOs named by what they are (desc_utils/nbo_keys.py), the same orbital under the same name in every molecule
+    nbo: {atoms: [Cl, Ca, Calk, Cipso], basename: singlepoint, naming: chemical}
+    redox: {atoms: [Cl, Ca, Calk, Cipso], prefixes: [nbo_charge, cm5], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
+  descripytor:
+    input: {kind: json}               # <conf>/orca_condensed.json
+    charges: [Cl, Ca, Calk, Cipso]
+    sterimol:
+      - [Ca, Cl]                      # Cl seen from the benzylic carbon
+      - [Cipso, Ca]                   # the CH(Cl)R group as a substituent of the ring
+      - [Ca, Cipso]                   # the (hetero)arene as a substituent of the benzylic carbon
+    bond_length: *bonds
+    charge_diff: *bonds
+    # One window for every pair: 500-900 cm-1 holds the C-Cl stretch (~600-800). C-C single-bond
+    # stretches are mixed ring/skeletal modes with no clean assignment, so only C-Cl is asked for.
+    stretching_vibration:
+      - [Ca, Cl]
+    stretch_threshold: 500
+    upper_stretch_threshold: 900
+    bending_vibration: []             # heavy-atom bends lie below any useful threshold and are fully mixed
+    bend_threshold: 1300
+    dipole:
+      - [Ca, Cl, Cipso]               # origin, y-axis atom, xy-plane atom
+    bond_angle: *angles
+    radii: CPK
+    drop_atoms: []
+
+aggregate:
+  group_by: inchikey
+  energy_column: SCF_energy
+  temperature_K: 298.15
+  kB_hartree_per_K: 3.166811563e-6
+  stats: [min, max, lowE, boltz]
+  carry_first: [smiles, smiles_noH]
+
+filter:
+  enabled: false
+  remove_low_occupancy_nbo: true
+  occupancy_boltz_threshold: 0.001
+  corr_threshold: 0.95
+  corr_pruning_mode: bridge_star_centers
+  ratio_threshold: 0.01
+  orbital_filter: remove rydbergs
+  cor_orbital_filter: remove cor
+  metal_label: null
+  nmr_filter: remove aniso
+  bond_analysis_filter: remove phi theta
+
+output:
+  numbering_csv: "{date}_{name}_atom_numbering_results.csv"
+  per_conformer_csv: "{date}_{name}_combined_descriptors.csv"
+  aggregated_csv: "{date}_{name}_descriptors.csv"

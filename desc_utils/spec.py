@@ -122,9 +122,13 @@ DEFAULTS: dict[str, Any] = {
     # NBOs in that frame, x towards x_atom, y towards y_atom in their plane, z perpendicular.
     # `nlmo_basename` (chemical only): read NLMOs from <conf>/<nlmo_basename>.out, an NBO rerun
     # with $NBO NLMO $END (configs/orca_library_example.yaml has the recipe).
+    # `p_frames` (either naming): [{centre, plane: [a, b, c], y_atom}] - the centre's p NAO occupancies
+    # with x normal to the plane of a, b, c (e.g. a radical carbon's p orbital, perpendicular to its three
+    # neighbours), y towards y_atom; read from <conf>/<pblocks_file>, written by desc_utils.nao_frame from
+    # an NBO rerun with $NBO DMNAO $END. Columns nao_<centre>_<Type>-<n>p<x|y|z>_frame_<occupancy|spin>.
     "orca_nbo": {"basename": "singlepoint", "homo_lumo_rank_range": [1, 2, 3, 4, 5], "drop_analysis_info": True,
                  "nbo_block_index": 0, "spin": "alpha", "naming": "rank", "frame": None,
-                 "nlmo_basename": None},
+                 "nlmo_basename": None, "p_frames": [], "pblocks_file": "nao_pblocks.json"},
     "orca_redox": {"prefixes": ["cm5"], "nbo_block_map": {"singlepoint": 1, "oxidation": 2, "reduction": 3}},
     "aggregate": {
         "group_by": "inchikey",
@@ -658,6 +662,8 @@ def _validate_orca(orca: dict | None, labels: set[str], problems: list[str]) -> 
                     problems.append(f"descriptors.orca.nbo.nlmo_basename must be a bare file stem, got {nb!r}")
                 elif cfg.get("naming") != "chemical":
                     problems.append("descriptors.orca.nbo.nlmo_basename needs naming: chemical")
+        if fam == "nbo":
+            _validate_p_frames(cfg, labels, problems)
         if fam == "redox":
             bm = cfg.get("nbo_block_map") or {}
             if not isinstance(bm, Mapping) or any(not isinstance(v, int) or isinstance(v, bool) or v < 1 for v in bm.values()):
@@ -665,6 +671,38 @@ def _validate_orca(orca: dict | None, labels: set[str], problems: list[str]) -> 
                                 "(e.g. {singlepoint: 1, oxidation: 2, reduction: 3}); every value must be an integer >= 1")
         out[fam] = cfg
     return out
+
+
+def _validate_p_frames(cfg: dict, labels: set[str], problems: list[str]) -> None:
+    """``descriptors.orca.nbo.p_frames``: ``{centre, plane: [3 labels], y_atom}`` entries, every label
+    declared, the plane three different atoms, y_atom not the centre."""
+    section = "descriptors.orca.nbo.p_frames"
+    frames = cfg.get("p_frames") or []
+    if not isinstance(frames, list):
+        problems.append(f"{section} must be a list of {{centre, plane, y_atom}} entries")
+        cfg["p_frames"] = []
+        return
+    norm = []
+    for i, fr in enumerate(frames):
+        if not isinstance(fr, Mapping) or set(fr) - {"centre", "plane", "y_atom"} or not {"centre", "plane", "y_atom"} <= set(fr):
+            problems.append(f"{section}[{i}] must have exactly the keys centre, plane, y_atom, got {fr!r}")
+            continue
+        plane = fr["plane"]
+        if not (isinstance(plane, list) and len(plane) == 3 and len(set(plane)) == 3):
+            problems.append(f"{section}[{i}].plane must be three different atom labels, got {plane!r}")
+            continue
+        unknown = [lab for lab in (fr["centre"], fr["y_atom"], *plane) if lab not in labels]
+        if unknown:
+            problems.append(f"{section}[{i}] names undeclared atom label(s) {unknown}")
+            continue
+        if fr["y_atom"] == fr["centre"]:
+            problems.append(f"{section}[{i}].y_atom must differ from the centre")
+            continue
+        norm.append({"centre": fr["centre"], "plane": list(plane), "y_atom": fr["y_atom"]})
+    cfg["p_frames"] = norm
+    pf = cfg.get("pblocks_file")
+    if not isinstance(pf, str) or not pf or "/" in pf:
+        problems.append(f"descriptors.orca.nbo.pblocks_file must be a bare file name, got {pf!r}")
 
 
 def _validate_descripytor(cfg: dict | None, labels: set[str], problems: list[str]) -> dict | None:
