@@ -1,4 +1,5 @@
 import math
+import json
 import pandas as pd
 import numpy as np
 import re
@@ -715,6 +716,21 @@ def _nlmo_columns(calc_path, atom_map, nlmo_basename, frame, coords):
     return nbo_keys.nlmo_descriptors(nlmo, reader.results, atom_map, frame, coords)
 
 
+def _p_frame_columns(calc_path, row, p_frames, pblocks_file=None):
+    """The ``p_frames`` columns of one conformer (desc_utils.nao_frame), or ``nbo_pframe_error``.
+    Every label a frame names must be numbered, not only the NBO family's ``atoms``."""
+    from desc_utils import nao_frame
+    try:
+        pb = nao_frame.load_pblocks(calc_path, pblocks_file or nao_frame.PBLOCKS_FILE)
+        if pb is None:
+            return {"nbo_pframe_error": f"no {pblocks_file or nao_frame.PBLOCKS_FILE}"}
+        labels = {lab for fr in p_frames for lab in (fr["centre"], fr["y_atom"], *fr["plane"])}
+        atom_map = {lab: int(row[lab]) for lab in labels}
+        return nao_frame.frame_columns(pb, atom_map, p_frames)
+    except Exception as exc:
+        return {"nbo_pframe_error": f"{type(exc).__name__}: {str(exc)[:100]}"}
+
+
 def _chemical_nbo_row(calc_path, atom_map, basename, nbo_block_index, spin, condensed_file, frame,
                       nlmo_basename=None):
     """One conformer's NBO descriptors under ``naming: chemical`` (desc_utils.nbo_keys): the NPA and
@@ -740,7 +756,16 @@ def _chemical_nbo_row(calc_path, atom_map, basename, nbo_block_index, spin, cond
                              "they were parsed and no ORCA output beside it): re-run "
                              "`python -m desc_utils.condense --root <library_dir> --overwrite` on this library")
     coords = _conformer_coords(calc_path, condensed_file) if frame else None
-    flat.update(nbo_keys.chemical_descriptors(results, atom_map, frame, coords))
+    index: dict = {}
+    flat.update(nbo_keys.chemical_descriptors(results, atom_map, frame, coords, index_out=index))
+    # Beside the conformer, for viewers: which NBO numbers each chemical column summarises. Written
+    # with the labels it was resolved against, so a stale file from another numbering is detectable.
+    try:
+        (Path(calc_path) / nbo_keys.KEY_INDEX_FILE).write_text(json.dumps(
+            {"version": 1, "basename": basename, "nbo_block_index": nbo_block_index,
+             "atom_map": {k: int(v) for k, v in atom_map.items()}, "keys": index}) + "\n", encoding="utf-8")
+    except OSError:
+        pass
     if nlmo_basename:
         try:
             flat.update(_nlmo_columns(calc_path, atom_map, nlmo_basename, frame, coords))
@@ -751,7 +776,8 @@ def _chemical_nbo_row(calc_path, atom_map, basename, nbo_block_index, spin, cond
 
 def get_all_nbo_properties(df, atoms, basename="singlepoint", nbo_block_index=0, spin="alpha",
                            condensed_file=CONDENSED_FILENAME, consolidate_ranks=True,
-                           naming="rank", frame=None, nlmo_basename=None):
+                           naming="rank", frame=None, nlmo_basename=None, p_frames=None,
+                           pblocks_file=None):
     """Extract all properties available from ``od.NBOProps`` into a flat dataframe.
 
     Parameters
@@ -785,6 +811,11 @@ def get_all_nbo_properties(df, atoms, basename="singlepoint", nbo_block_index=0,
     nlmo_basename : str | None, optional
         Stem of an NBO rerun with NLMOs in each conformer folder (chemical only): adds the
         ``_nlmo_parent`` / ``_nlmo_on_<label>`` columns of :func:`desc_utils.nbo_keys.nlmo_descriptors`.
+    p_frames : list[dict] | None, optional
+        ``{centre, plane: [a, b, c], y_atom}`` label entries: the centre's p NAO occupancies in the frame
+        whose x is normal to the plane of ``plane`` (:mod:`desc_utils.nao_frame`), read from
+        ``<conf>/<pblocks_file>`` (default ``nao_pblocks.json``, written from an NBO rerun with DMNAO).
+        Either naming.
 
     Returns
     -------
@@ -816,6 +847,8 @@ def get_all_nbo_properties(df, atoms, basename="singlepoint", nbo_block_index=0,
                 row_results.update(filtered)
         except Exception as exc:
             row_results["nbo_extraction_error"] = str(exc)
+        if p_frames:
+            row_results.update(_p_frame_columns(calc_path, df.loc[row.Index], p_frames, pblocks_file))
 
         nbo_results[row.Index] = row_results
 

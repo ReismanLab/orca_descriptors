@@ -224,15 +224,37 @@ def keyed_nbos(nbo_results: Mapping, atom_map: Mapping[str, int], frame: list[st
     return out
 
 
+KEY_INDEX_FILE = "nbo_keys.json"
+
+
+def key_index(nbos: list[dict]) -> dict[str, list[dict]]:
+    """Which NBO numbers each ``nbo_<key>[_<spin>]`` column stem stands for in this conformer:
+    ``{"LP_p_Cl": [{"nbo_num": 12, "spin": None, "energy": ..., "occupancy": ...}, ...]}``. The
+    stem is the column name without ``nbo_`` and without its field suffix, so a viewer resolves a
+    chemically named column to the orbitals it summarises without re-deriving the naming."""
+    index: dict[str, list[dict]] = defaultdict(list)
+    for nb in nbos:
+        for k in nb["keys"]:
+            stem = k + (f"_{nb['spin']}" if nb["spin"] else "")
+            index[stem].append({"nbo_num": nb["nbo_num"], "spin": nb["spin"], "type": nb["type"],
+                                "energy": nb["energy"], "occupancy": nb["occupancy"],
+                                "primary": nb["primary"] == k})
+    return dict(index)
+
+
 def _mean(xs: Iterable) -> float | None:
     xs = [float(x) for x in xs if x is not None]
     return sum(xs) / len(xs) if xs else None
 
 
 def chemical_descriptors(nbo_results: Mapping, atom_map: Mapping[str, int],
-                         frame: list[str] | None = None, coords: np.ndarray | None = None) -> dict:
-    """Flat ``nbo_<key>[_<spin>]_<field>`` descriptors of one conformer (see the module doc)."""
+                         frame: list[str] | None = None, coords: np.ndarray | None = None,
+                         index_out: dict | None = None) -> dict:
+    """Flat ``nbo_<key>[_<spin>]_<field>`` descriptors of one conformer (see the module doc).
+    ``index_out``, when given, is filled with :func:`key_index` of the same NBOs."""
     nbos = keyed_nbos(nbo_results, atom_map, frame, coords)
+    if index_out is not None:
+        index_out.update(key_index(nbos))
     groups: dict[str, list[dict]] = defaultdict(list)
     for nb in nbos:
         for k in nb["keys"]:

@@ -258,3 +258,18 @@ def test_spec_nlmo_basename_needs_chemical_naming():
         raw["descriptors"]["orca"]["nbo"].update(bad)
         with pytest.raises(SpecError):
             validate_spec(raw)
+
+
+def test_key_index_maps_column_stems_to_nbo_numbers():
+    """nbo_keys.json: every key (with its spin) lists the NBOs it summarises, the primary flagged."""
+    from desc_utils.nbo_keys import key_index
+    nbos = [
+        {"spin": None, "nbo_num": 12, "type": "LP", "keys": ["LP_p_Cl"], "primary": "LP_p_Cl", "energy": -0.4, "occupancy": 1.9},
+        {"spin": None, "nbo_num": 13, "type": "LP", "keys": ["LP_p_Cl"], "primary": "LP_p_Cl", "energy": -0.39, "occupancy": 1.9},
+        {"spin": "alpha", "nbo_num": 30, "type": "BD", "keys": ["BD_pi_C1_C2", "BD_pi_C1_any"], "primary": "BD_pi_C1_C2",
+         "energy": -0.3, "occupancy": 0.98},
+    ]
+    idx = key_index(nbos)
+    assert [e["nbo_num"] for e in idx["LP_p_Cl"]] == [12, 13]
+    assert idx["BD_pi_C1_C2_alpha"][0]["primary"] is True
+    assert idx["BD_pi_C1_any_alpha"][0]["primary"] is False and idx["BD_pi_C1_any_alpha"][0]["nbo_num"] == 30

@@ -104,7 +104,8 @@ def extract_nbo(df_num: pd.DataFrame, cfg: Mapping, repo_root: Path,
         nbo_block_index=int(cfg.get("nbo_block_index", 0)), spin=cfg.get("spin", "alpha"),
         condensed_file=condensed_file, consolidate_ranks=False,
         naming=cfg.get("naming", "rank"), frame=cfg.get("frame"),
-        nlmo_basename=cfg.get("nlmo_basename"),
+        nlmo_basename=cfg.get("nlmo_basename"), p_frames=cfg.get("p_frames") or None,
+        pblocks_file=cfg.get("pblocks_file"),
     )
     df = _to_frame(res, repo_root)
     return postprocess_nbo(df, cfg) if postprocess else df

@@ -1,0 +1,142 @@
+# Secondary (hetero)benzylic radicals: Ar-C(.)H-R, the radicals of the benzylic chlorides of
+# specs/BnCl_molassembler_rot30.yaml (same 14 skeletons, Cl replaced by the unpaired electron).
+#
+# Labels (see `atoms`): the H-C(.)(C)(c) fragment
+#   Ca     the benzylic (alpha) radical carbon
+#   Ha     the hydrogen on Ca
+#   Calk   the alkyl carbon on Ca (CH3, the n-propyl CH2, or the ring CH2 / CMe2 of the fused cases)
+#   Cipso  the aromatic ring atom bearing Ca
+#   Xortho a ring atom ortho to Cipso, used only for the Ha-Ca-Cipso-Xortho dihedral; chosen as in the
+#          chloride spec: the ring N when one is ortho, else the ortho C next to a ring N, else the
+#          lower-numbered ortho C.
+#
+# Library: DATA/Bnrad_molassembler_rot30 (configs/benzylic_radicals.yaml on the cluster, inputs/Bnrad.txt):
+# doublet, molassembler rot30 search, UMA-refined, 8 kcal/mol window, ORCA B3LYP-D4/def2-TZVP(-f)
+# CPCM(THF) optimisation, frequencies, NBO, NMR and vertical redox.
+#
+# The radical's p orbital: NBO names an atom's p NAOs along the Cartesian axes of the input geometry,
+# so the raw nao_Ca_Val-2p columns mean something different in every conformer. `p_frames` below
+# re-expresses Ca's p shells in a frame fixed by its three neighbours: x perpendicular to the plane of
+# Ha, Calk and Cipso (the orbital holding the unpaired electron), y towards Cipso in that plane, z in the
+# plane, perpendicular to y. nao_Ca_Val-2px_frame_occupancy / _spin are the perpendicular 2p's total
+# occupancy and spin (alpha - beta). They need <conf>/nao_pblocks.json, written by desc_utils.nao_frame
+# from an NBO rerun with $NBO DMNAO $END on singlepoint.gbw (recipe in desc_utils/nao_frame.py).
+#
+# Bond orders: Open Babel perceives the radical from the xyz without knowing it is one, so the
+# patterns below use connectivity only (X = number of neighbours, R = in a ring), never aromaticity.
+#
+# Run:  python -m desc_utils.run all --spec specs/Bnrad_molassembler_rot30.yaml --jobs 0
+name: Bnrad_molassembler_rot30
+spec_version: 1
+
+data:
+  root: DATA/Bnrad_molassembler_rot30
+  layout: molecule/conformer          # <root>/<InChIKey>/conf_N/
+  conformer_glob: "conf_*"
+  geometry_file: optimization.xyz
+  molecule_id_column: inchikey
+  condensed_file: orca_condensed.json
+
+atoms:                                # order = column order in the numbering table
+  Ca: C
+  Ha: H
+  Calk: C
+  Cipso: C
+  Xortho: null                        # N or C, see the header
+
+numbering:
+  backend: smarts
+  index_base: 1
+  consistency: per_molecule
+  smarts:
+    match_selection: lowest_indices
+    stages:
+      # Positions: 0 Ha, 1 Ca, 2 Calk, 3 Cipso, 4 Xortho. Ca is the only three-coordinate carbon that
+      # carries an H and an sp3 carbon: an aromatic CH has no sp3 neighbour, a ring carbon bearing an
+      # alkyl group no H.
+      - name: benzyl_radical
+        smarts: "[#1]-[#6X3](-[#6X4])-[#6X3;R]~[!#1;R]"
+        roles: {Ha: 0, Ca: 1, Calk: 2, Cipso: 3, Xortho: 4}
+        required: true
+      # Later stages override Xortho only, so the most specific match wins.
+      # Stage 2: no ortho N, but an ortho C next to a ring N (3-pyridyl -> C2).
+      - name: ortho_next_to_N
+        smarts: "[#1]-[#6X3](-[#6X4])-[#6X3;R]~[#6X3;R]~[#7X2;R]"
+        roles: {Xortho: 4}
+        required: false
+      # Stage 3: the ring N itself is ortho.
+      - name: ortho_N
+        smarts: "[#1]-[#6X3](-[#6X4])-[#6X3;R]~[#7X2;R]"
+        roles: {Xortho: 4}
+        required: false
+  orient: []
+  annotators: []
+  smiles:
+    source: registry                  # molecule_registry.json, written by `orcadesc submit`: the radical as
+    mode: whole_molecule              # submitted; a geometry-perceived SMILES would not be one
+  energy:
+    basename: singlepoint
+    column: SCF_energy
+
+descriptors:
+  orca:
+    xyz:                              # morfeus on optimization.xyz
+      atoms: [Ca, Ha, Calk, Cipso]
+      bonds: &bonds
+        - [Ca, Ha]
+        - [Ca, Calk]
+        - [Ca, Cipso]
+      angles: &angles
+        - [Ha, Ca, Calk]
+        - [Ha, Ca, Cipso]
+        - [Calk, Ca, Cipso]
+      dihedrals:
+        - [Ha, Ca, Cipso, Xortho]     # rotation of the radical centre against the ring plane, N side
+        - [Calk, Ca, Cipso, Xortho]
+      quadrants: []
+      vbur_radii: [2.0, 2.5, 3.0, 3.5, 4.0, 4.5, 5.0]
+      use_cached_json: true
+    charges: {atoms: [Ca, Ha, Calk, Cipso], basename: singlepoint}
+    nbo:
+      atoms: [Ca, Ha, Calk, Cipso]
+      basename: singlepoint
+      naming: chemical
+      spin: both                      # open shell: alpha and beta NBOs both described
+      p_frames:
+        - {centre: Ca, plane: [Ha, Calk, Cipso], y_atom: Cipso}
+    redox: {atoms: [Ca, Ha, Calk, Cipso], prefixes: [nbo_charge, cm5], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
+  descripytor:
+    input: {kind: json}
+    charges: [Ca, Ha, Calk, Cipso]
+    sterimol:
+      - [Cipso, Ca]                   # the CH(.)R group as a substituent of the ring
+      - [Ca, Cipso]                   # the (hetero)arene as a substituent of the radical carbon
+    bond_length: *bonds
+    charge_diff: *bonds
+    stretching_vibration:
+      - [Ca, Ha]                      # the radical C-H stretch
+    stretch_threshold: 2800
+    upper_stretch_threshold: 3300
+    bending_vibration: []
+    bend_threshold: 1300
+    dipole:
+      - [Ca, Cipso, Calk]             # origin, y-axis atom, xy-plane atom
+    bond_angle: *angles
+    radii: CPK
+    drop_atoms: []
+
+aggregate:
+  group_by: inchikey
+  energy_column: SCF_energy
+  temperature_K: 298.15
+  kB_hartree_per_K: 3.166811563e-6
+  stats: [min, max, lowE, boltz]
+  carry_first: [smiles, smiles_noH]
+
+filter:
+  enabled: false
+
+output:
+  numbering_csv: "{date}_{name}_atom_numbering_results.csv"
+  per_conformer_csv: "{date}_{name}_combined_descriptors.csv"
+  aggregated_csv: "{date}_{name}_descriptors.csv"
