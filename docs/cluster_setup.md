@@ -17,7 +17,9 @@ conda activate gp_env
 orcadesc --help                      # sanity check: the ORCA-stage command of this clone
 ```
 
-Condensing alone ([condense.md](condense.md)) needs only the Python of `module load python`.
+Condensing alone ([condense.md](condense.md)) needs only the system `python3` (3.8 or newer, standard
+library only), no module and no conda environment. Do not `module load python` on compute nodes: it
+depends on a missing `tar/1.34` module and fails.
 
 For the maintainer: `conda env create -f gp_env_cluster.yml` from the root of
 `/groups/ReismanLab/orca_descriptors` (its `-e .` line installs that clone, so `git pull` there updates
