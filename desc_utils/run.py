@@ -254,6 +254,11 @@ def _apply_hemisphere(spec, df_num, args, repo_root):
         return df_num
     from desc_utils import hemisphere as hs
 
+    if cfg.get("follow"):
+        follow = _resolve(cfg["follow"])
+        if not follow.exists():
+            raise FileNotFoundError(f"hemisphere.follow: {follow} does not exist")
+        cfg = {**cfg, "follow": str(follow)}
     df_num, record = hs.relabel(df_num, cfg, molecule_column=spec.data["molecule_id_column"],
                                 geometry_file=spec.data["geometry_file"])
     out = _record_path(spec, "hemisphere")
@@ -269,8 +274,9 @@ def _apply_hemisphere(spec, df_num, args, repo_root):
     info = hs.summary(record)
     print(f"hemisphere: {info['n_swapped']} of {info['n_decided']} molecules swapped "
           f"({info['n_skipped_by_class']} kept their class convention, "
-          f"{info['n_undecided'] - info['n_skipped_by_class']} undecided); "
-          f"record in {out}")
+          f"{info['n_undecided'] - info['n_skipped_by_class']} undecided"
+          + (f"; {info['n_followed']} followed {cfg['follow']}" if cfg.get("follow") else "")
+          + f"); record in {out}")
     if info["n_within_0p5_percent"]:
         # a symmetric ligand's two donors ARE the same atom, so the winner is noise and
         # the labels are arbitrary - harmless there, but not something to discover later
