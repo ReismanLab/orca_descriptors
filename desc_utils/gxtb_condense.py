@@ -22,11 +22,10 @@ The sections g-xTB cannot fill are ``null`` or empty, which every consumer alrea
 
 What differs from an ORCA file, and why:
 
-``charges.nbo`` / ``charges.cm5``
-    both hold the g-xTB Mulliken-type atomic charges. g-xTB has no NPA, Hirshfeld or CM5 analysis, but
-    these are the slots the descriptor families read (``charge_NBO_*`` for DescriPyTor, the ``cm5``
-    prefix for the redox family), so filling them keeps the column names identical between engines.
-    ``charges.note`` records what the numbers really are, as the ORCA path already does for cm5.
+``charges.nbo``
+    holds the g-xTB Mulliken-type atomic charges. g-xTB has no NPA or Hirshfeld analysis, but this
+    is the slot DescriPyTor reads (``charge_NBO_*``), so filling it keeps the column names identical
+    between engines. ``charges.note`` records what the numbers really are.
 ``nbo.blocks``
     empty. ``data_extraction.get_all_nbo_properties`` catches the resulting error into an
     ``nbo_extraction_error`` column, so the NBO descriptors come out NaN and are dropped.
@@ -71,8 +70,8 @@ STEPS = ("optimization", "singlepoint", "frequency", "oxidation", "reduction")
 MOLDEN_RAW = "molden.input"
 MOLDEN_FILENAME = "molden.input.gz"
 
-CHARGES_NOTE = ("nbo/cm5: g-xTB atomic charges (Mulliken-type q from the shell populations); g-xTB has "
-                "no NPA, Hirshfeld or CM5 analysis, and these are the slots the descriptor families read")
+CHARGES_NOTE = ("nbo: g-xTB atomic charges (Mulliken-type q from the shell populations); g-xTB has "
+                "no NPA, Hirshfeld or CM5 analysis, and this is the slot the descriptor families read")
 
 
 def _step_dir(conf_dir: Path, step: str) -> Path:
@@ -261,7 +260,7 @@ def build_condensed(conf_dir: Path | str) -> dict:
             "energies": {"final_single_point_energy_hartree_orca": sp.get("scf_energy_eh") if sp else None},
         },
         "vibrations": vib,
-        "charges": {"nbo": charges, "hirshfeld": None, "cm5": list(charges) if charges else None,
+        "charges": {"nbo": charges, "hirshfeld": None,
                     "note": CHARGES_NOTE},
         "states": states,
         "nbo": {"source_file": None, "n_blocks": 0, "block_map": {}, "blocks": []},

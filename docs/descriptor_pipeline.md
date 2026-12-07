@@ -365,7 +365,7 @@ metal 4f Rydbergs, core orbitals, anisotropic NMR terms, NHO φ/θ angles, near-
 
 Conventions worth knowing when reading the spreadsheet: energies are in Hartree, HOMO/LUMO in eV,
 IP and EA are positive for bound electrons (`IP = E(cation) - E(neutral)`), Fukui functions follow
-`f+ = q(N) - q(N+1)`, `cm5_*` equals `hirshfeld_*` (the CM5 correction is not implemented), and
+`f+ = q(N) - q(N+1)`, and
 DescriPyTor Sterimol values (`B1_*`, `B5_*`, `L_*`) differ from the morfeus ones (`Sterimol_*`).
 The full list of columns is in [descriptors.md](descriptors.md).
 

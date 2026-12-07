@@ -129,7 +129,7 @@ DEFAULTS: dict[str, Any] = {
     "orca_nbo": {"basename": "singlepoint", "homo_lumo_rank_range": [1, 2, 3, 4, 5], "drop_analysis_info": True,
                  "nbo_block_index": 0, "spin": "alpha", "naming": "rank", "frame": None,
                  "nlmo_basename": None, "p_frames": [], "pblocks_file": "nao_pblocks.json"},
-    "orca_redox": {"prefixes": ["cm5"], "nbo_block_map": {"singlepoint": 1, "oxidation": 2, "reduction": 3}},
+    "orca_redox": {"prefixes": ["hirshfeld"], "nbo_block_map": {"singlepoint": 1, "oxidation": 2, "reduction": 3}},
     "aggregate": {
         "group_by": "inchikey",
         "energy_column": "SCF_energy",
@@ -647,6 +647,9 @@ def _validate_orca(orca: dict | None, labels: set[str], problems: list[str]) -> 
         if not atoms:
             problems.append(f"descriptors.orca.{fam}.atoms must list at least one label")
         cfg["atoms"] = [t[0] for t in atoms]
+        if fam == "redox" and "cm5" in (cfg.get("prefixes") or []):
+            problems.append("descriptors.orca.redox.prefixes: cm5 was removed (it was a copy of hirshfeld, the "
+                            "CM5 correction was never implemented); use hirshfeld")
         if fam == "nbo" and cfg.get("spin") not in NBO_SPIN_CHOICES:
             problems.append(f"descriptors.orca.nbo.spin must be one of {list(NBO_SPIN_CHOICES)}, got {cfg.get('spin')!r}")
         if fam == "nbo":

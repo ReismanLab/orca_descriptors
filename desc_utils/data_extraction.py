@@ -595,7 +595,7 @@ def _normalize_nbo_block_map(nbo_block_map):
     return {k: int(v) for k, v in normalized.items()}
 
 
-def get_redox_descriptors(df, atoms, descriptorPrefixes=["cm5"], nbo_block_map=None, condensed_file=CONDENSED_FILENAME):
+def get_redox_descriptors(df, atoms, descriptorPrefixes=["hirshfeld"], nbo_block_map=None, condensed_file=CONDENSED_FILENAME):
     results_dict = {}
     repo_root = Path(__file__).resolve().parent.parent
     if nbo_block_map is None:

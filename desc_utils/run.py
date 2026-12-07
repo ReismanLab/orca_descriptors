@@ -174,8 +174,8 @@ def _report_empty_columns(df, spec) -> None:
 
     `aggregate` drops all-NaN columns, so a family that produced nothing simply does not appear in
     the spreadsheet and the run looks clean. That is how a g-xTB library was extracted with all 21
-    Fukui columns empty - `descriptors.orca.redox.prefixes: [cm5]` cannot fill on g-xTB output,
-    which has no Hirshfeld charges to derive CM5 from, while the IP/EA/hardness columns of the same
+    Fukui columns empty - the redox prefix it used cannot fill on g-xTB output, which has no
+    NPA or Hirshfeld charges, while the IP/EA/hardness columns of the same
     family filled normally and hid it. Saying so at extraction time is the only cheap check.
     """
     import numpy as np

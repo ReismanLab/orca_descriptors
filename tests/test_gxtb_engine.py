@@ -196,9 +196,9 @@ def test_condensed_sections_hold_what_gxtb_can_and_cannot_produce(conf_dir: Path
     assert data["molecule"]["n_atoms"] == N_ATOMS
     assert data["molecule"]["charge"] == 0 and data["molecule"]["multiplicity"] == 1
 
-    # the g-xTB charges fill the nbo and cm5 slots so the column names match a DFT library's
+    # the g-xTB charges fill the nbo slot so the column names match a DFT library's
     assert len(data["charges"]["nbo"]) == N_ATOMS
-    assert data["charges"]["cm5"] == data["charges"]["nbo"]
+    assert "cm5" not in data["charges"]
     assert data["charges"]["hirshfeld"] is None
     assert "no NPA, Hirshfeld or CM5" in data["charges"]["note"]
     assert data["states"]["singlepoint"]["charges"]["mulliken"] == data["charges"]["nbo"]
@@ -269,7 +269,7 @@ def test_a_sparse_gxtb_file_flows_through_the_descriptor_side(conf_dir: Path):
     assert "no NBO block" in nbo.iloc[0]["nbo_extraction_error"]
 
     # the reduction state is missing, so the redox descriptors come out empty rather than raising
-    redox = extract_redox(df_num, {**cfg, "prefixes": ["cm5"]}, repo_root=conf_dir.parent)
+    redox = extract_redox(df_num, {**cfg, "prefixes": ["hirshfeld"]}, repo_root=conf_dir.parent)
     assert len(redox) == 1
 
 
