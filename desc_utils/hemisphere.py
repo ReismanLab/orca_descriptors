@@ -23,6 +23,16 @@ the prose alone would suggest:
 
 PyOx ligands are excluded, as they are in BUNNY: there N1 is the aromatic nitrogen and
 N2 the aliphatic one by definition, and sterics do not get a vote.
+
+`follow: <numbering csv of another library>` takes each molecule's N1/N2 (and every other
+pair) from that library's labelled numbering table instead of deciding again. Two
+libraries of the same conformers described at two levels of theory (g-xTB and DFT single
+points on one set of geometries) rank them by different energies, so they can decide on
+different lowest-energy conformers; on a near-symmetric ligand, where the two halves
+differ by a fraction of a %Vbur, that flips N1/N2 between the two tables and their columns
+no longer pair up. A pair is copied only when it names the same two atoms in both tables
+(same numbering on the same atom order), so re-running is harmless and a molecule
+numbered differently, or absent from the other table, is decided here as usual.
 """
 from __future__ import annotations
 
@@ -52,6 +62,25 @@ def hemispheres(path: str, geometry_file: str, idx: dict, exclude: list[int],
     return (sum(q[i] for i in NORTH_QUADRANTS), sum(q[i] for i in SOUTH_QUADRANTS))
 
 
+def _follow(ref_row, clean: pd.DataFrame, pairs: list[list[str]]):
+    """Whether to swap this molecule's pairs to match ``ref_row`` (the other library's labels):
+    True / False, or None when there is nothing to follow - no reference, no labelled conformer
+    here, or a pair whose two atoms differ between the libraries."""
+    if ref_row is None:
+        return None
+    here = clean.dropna(subset=[l for p in pairs for l in p])
+    if here.empty:
+        return None
+    cur = here.iloc[0]
+    swaps = set()
+    for a, b in pairs:
+        mine, theirs = (int(float(cur[a])), int(float(cur[b]))), (int(float(ref_row[a])), int(float(ref_row[b])))
+        if set(mine) != set(theirs):
+            return None
+        swaps.add(mine != theirs)
+    return swaps.pop() if len(swaps) == 1 else None   # the pairs move together, or not at all
+
+
 def relabel(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: str
             ) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Swap each molecule's label pairs where the south hemisphere is the bulkier one.
@@ -64,6 +93,13 @@ def relabel(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: st
     exclude_labels = list(cfg.get("exclude") or [])
     skip = set(cfg.get("skip_classes") or [])
     class_col = cfg.get("class_column")
+    followed = {}
+    if cfg.get("follow"):
+        ref = pd.read_csv(cfg["follow"])
+        if "numbering_status" in ref.columns:
+            ref = ref[ref["numbering_status"] == "ok"]
+        ref = ref.dropna(subset=[l for p in pairs for l in p])
+        followed = {str(k): r for k, r in ref.groupby(molecule_column).first().iterrows()}
 
     out = df.copy()
     rows = []
@@ -84,6 +120,16 @@ def relabel(df: pd.DataFrame, cfg: dict, molecule_column: str, geometry_file: st
                          "reason": f"ligand_class {cls!r} keeps its own convention",
                          "swapped": False, "north": None, "south": None,
                          "conformer": None})
+            continue
+        swap = _follow(followed.get(str(mol)), clean, pairs)
+        if swap is not None:
+            if swap:
+                m = out[molecule_column] == mol
+                for a, b in pairs:
+                    out.loc[m, [a, b]] = out.loc[m, [b, a]].to_numpy()
+            rows.append({"molecule": mol, "ligand_class": cls, "decided": True,
+                         "reason": f"followed {cfg['follow']}", "swapped": swap,
+                         "north": None, "south": None, "conformer": None})
             continue
         e = pd.to_numeric(clean[energy_col], errors="coerce")
         usable = clean[e.notna() & clean[[centre, first, second]].notna().all(axis=1)]
@@ -126,6 +172,7 @@ def summary(record: pd.DataFrame) -> dict:
         "n_skipped_by_class": int((~record["decided"] & record["reason"].str.contains(
             "ligand_class", na=False)).sum()) if len(record) else 0,
         "n_undecided": int((~record["decided"]).sum()) if len(record) else 0,
+        "n_followed": int(record["reason"].str.startswith("followed", na=False).sum()) if len(record) else 0,
         # A near-tie is a real state on a symmetric ligand, where the two donors are the
         # same atom and the winner is noise. Reported rather than hidden: the labels are
         # then arbitrary, which is harmless for the symmetric case and worth knowing.

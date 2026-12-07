@@ -144,3 +144,38 @@ def test_a_flagged_conformer_never_decides_n1_n2(tmp_path):
     _, record = _run(pd.DataFrame([flagged, clean]))
     assert record["conformer"].iloc[0] == clean["path"]
     assert record["swapped"].iloc[0], "the clean conformer has its bulk over N1, so it is swapped"
+
+
+def _ref_table(tmp_path, rows):
+    path = tmp_path / "other_library_numbering.csv"
+    pd.DataFrame(rows).to_csv(path, index=False)
+    return str(path)
+
+
+def test_follow_copies_the_other_librarys_labels_over_the_steric_decision(tmp_path):
+    """Two libraries of the same conformers rank them by different energies and can decide a
+    near-symmetric ligand on different conformers; following one table makes the labels match."""
+    row = _geometry("N2", tmp_path)                        # alone, the bulk over N2 keeps the labels
+    ref = row | {"N1": row["N2"], "N2": row["N1"], "C1": row["C2"], "C2": row["C1"], "numbering_status": "ok"}
+    out, record = _run(pd.DataFrame([row]), follow=_ref_table(tmp_path, [ref]))
+    assert out["N1"].iloc[0] == ref["N1"] and out["C1"].iloc[0] == ref["C1"]
+    assert record["swapped"].iloc[0] and record["reason"].iloc[0].startswith("followed")
+    assert hs.summary(record)["n_followed"] == 1
+
+
+def test_following_twice_changes_nothing(tmp_path):
+    """The labels are copied, not a swap flag replayed, so a re-run on the written-back table is harmless."""
+    row = _geometry("N2", tmp_path)
+    ref = row | {"N1": row["N2"], "N2": row["N1"], "C1": row["C2"], "C2": row["C1"]}
+    follow = _ref_table(tmp_path, [ref])
+    once, _ = _run(pd.DataFrame([row]), follow=follow)
+    twice, record = _run(once, follow=follow)
+    assert twice["N1"].iloc[0] == ref["N1"] and not record["swapped"].iloc[0]
+
+
+def test_a_molecule_numbered_differently_is_decided_as_usual(tmp_path):
+    """Following is only safe when both tables name the same two atoms; otherwise sterics decide."""
+    row = _geometry("N1", tmp_path)                        # bulk over N1: deciding swaps
+    ref = row | {"N1": 9, "N2": 10}
+    _, record = _run(pd.DataFrame([row]), follow=_ref_table(tmp_path, [ref]))
+    assert record["reason"].iloc[0] == "" and record["swapped"].iloc[0]

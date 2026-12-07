@@ -167,6 +167,10 @@ DEFAULTS: dict[str, Any] = {
         "skip_classes": ["pyox"],           # N1 is the aromatic nitrogen there by definition
         "class_column": "ligand_class",
         "energy_column": None,              # defaults to numbering.energy.column
+        # the labelled numbering csv of another library of the same conformers: copy each
+        # molecule's N1/N2 (and other pairs) from it, so the two tables label them alike
+        # (see desc_utils/hemisphere.py)
+        "follow": None,
     },
     # Which donor each hydride sits opposite (desc_utils.trans). Runs after the
     # hemisphere pass, because it is stated in terms of the N1/N2 it fixes.
@@ -764,6 +768,8 @@ def _validate_hemisphere(cfg, numbering, labels, problems) -> dict:
             raise ValueError
     except (TypeError, ValueError):
         problems.append("hemisphere.radius must be a positive number of angstrom")
+    if out.get("follow") is not None and not (isinstance(out["follow"], str) and out["follow"].strip()):
+        problems.append("hemisphere.follow must be the path of another library's numbering csv")
     return out
 
 def _validate_geometry(cfg, labels, problems) -> dict:
