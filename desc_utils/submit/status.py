@@ -2,7 +2,8 @@
 (not from squeue).
 
 Stage columns ``transformation``, ``pre_refinement``, ``search``, ``post_opt``, ``pruning``, ``dft``
-take the values ``queued``, ``running``, ``done``, ``failed``, ``n/a`` (the pipeline has no such step
+take the values ``queued``, ``running``, ``done``, ``failed``, ``deferred`` (``dft`` only: conformers
+prepared but never in the SLURM queue, see ``records``), ``n/a`` (the pipeline has no such step
 for this molecule), ``-`` (nothing recorded and nothing queued) or ``<k>/<n>`` (k of the n replicates
 done, the others without a record yet); ``dft`` and ``pruning`` show ``off`` when ``orca: off``.
 Stages 1-4 come from bceg's ``run_<i>[_<lot>].json`` (with the ``phase`` the search task recorded)
@@ -26,6 +27,7 @@ from desc_utils.submit.source import Ensembles
 
 STAGE_COLUMNS = ["transformation", "pre_refinement", "search", "post_opt", "pruning", "dft"]
 QUEUED, RUNNING, DONE, FAILED, NA, NONE, OFF = "queued", "running", "done", "failed", "n/a", "-", "off"
+DEFERRED = "deferred"     # dft: conformers prepared but never in the queue (sbatch refused, or stranded)
 PARTIAL = "partial"       # aggregate_records: some replicates done, the others without a record
 PRINT_NAMES = {"transformation": "transf", "pre_refinement": "preopt"}
 
@@ -106,6 +108,8 @@ def stage_statuses(progress: dict, meta: dict, orca_on: bool) -> dict[str, str]:
             dft = RUNNING
         elif counts["submitted"]:
             dft = QUEUED
+        elif records.never_queued(confs):
+            dft = DEFERRED
         elif all(st in records.OK_CONFORMER for st in counts):
             dft = DONE
         else:
@@ -130,7 +134,8 @@ def molecule_rows(cfg: Config) -> list[dict]:
         elif state == "in_progress" and not (meta.get("conformers") or {}):
             reason = "ensemble: " + ", ".join(f"{PRINT_NAMES.get(k, k)} {stages[k]}" for k in STAGE_COLUMNS[1:4])
         confs = meta.get("conformers") or {}
-        counts = Counter((v or {}).get("status") for v in confs.values())
+        # a "prepared" conformer without a job id never reached the queue: count it as stranded
+        counts = Counter("stranded" if records.is_stranded(v) else (v or {}).get("status") for v in confs.values())
         n_to_run = sum(1 for v in confs.values() if (v or {}).get("status") not in records.SKIPPED_CONFORMER)
         n_conf = progress["n_conformers"]
         if n_conf is None and (meta.get("orca_stage") or {}).get("n_conformers_in_ensemble") is not None:
@@ -168,6 +173,11 @@ def print_status(cfg: Config) -> pd.DataFrame:
         if total:
             print(f"{'dft jobs':>14}: " + ", ".join(f"{k} {v}" for k, v in sorted(total.items())))
         print(f"{'molecules':>14}: " + ", ".join(f"{k} {v}" for k, v in sorted(Counter(df['state']).items())))
+        unqueued = total["deferred"] + total["stranded"]
+        if unqueued:
+            print(f"\n{unqueued} conformer(s) never reached the SLURM queue (deferred {total['deferred']}, "
+                  f"stranded {total['stranded']}): they need re-submission. Run `orcadesc submit <config>` "
+                  f"again once the queue has room (`squeue --me -r -h | wc -l` well under the submit limit).")
         failed = df[(df["state"] == "incomplete") | (df[STAGE_COLUMNS] == FAILED).any(axis=1)]
         if not failed.empty:
             print("\nneeds a look:")

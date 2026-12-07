@@ -12,7 +12,9 @@ is running, so a walltime kill would otherwise never be recorded as ``timeout``.
 
 from __future__ import annotations
 
+import getpass
 import json
+import os
 import shlex
 import subprocess
 from pathlib import Path
@@ -211,6 +213,54 @@ def sbatch(script: Path, dependency: list[str] | None = None) -> str:
     if result.returncode != 0:
         raise RuntimeError(f"{' '.join(cmd)} failed ({result.returncode}): {result.stderr.strip()}")
     return result.stdout.strip().split(";")[0]
+
+
+#: what sbatch prints when the QOS (or association) limit on submitted jobs refuses a submission
+SUBMIT_LIMIT_MARKERS = ("qosmaxsubmitjob", "maxsubmitjob", "job submit limit", "accounting/qos policy")
+
+
+def is_submit_limit(message: str) -> bool:
+    """Whether an sbatch error is the per-user limit on submitted jobs (every array element counts as one job)."""
+    low = message.lower()
+    return any(m in low for m in SUBMIT_LIMIT_MARKERS)
+
+
+def _sacctmgr(*args: str) -> list[str] | None:
+    try:
+        out = subprocess.run(["sacctmgr", "-nP", *args], capture_output=True, text=True, timeout=60)
+    except (FileNotFoundError, subprocess.TimeoutExpired):
+        return None
+    if out.returncode != 0:
+        return None
+    return [line.strip() for line in out.stdout.splitlines() if line.strip()]
+
+
+def submit_limit() -> tuple[int, str] | None:
+    """``(MaxSubmitJobsPU, qos)`` of the QOS the user's jobs run under, or None when sacctmgr cannot say
+    (laptop, tests, no limit set). The QOS is the association's default QOS, else its only QOS, else
+    ``normal`` when the association allows it."""
+    user = os.environ.get("USER") or getpass.getuser()
+    rows = _sacctmgr("show", "assoc", f"user={user}", "format=qos,defaultqos")
+    if not rows:
+        return None
+    qos_names, default = set(), None
+    for row in rows:
+        allowed, _, dflt = row.partition("|")
+        qos_names |= {q for q in allowed.split(",") if q}
+        default = default or (dflt or None)
+    qos = default or (next(iter(qos_names)) if len(qos_names) == 1 else ("normal" if "normal" in qos_names else None))
+    if qos is None:
+        return None
+    limit = _sacctmgr("show", "qos", qos, "format=MaxSubmitJobsPU")
+    if not limit or not limit[0].isdigit():
+        return None
+    return int(limit[0]), qos
+
+
+def queued_count() -> int | None:
+    """How many of the user's jobs SLURM counts against the submit limit now (one per array element)."""
+    jobs = queued_jobs()
+    return None if jobs is None else len(jobs)
 
 
 def queued_jobs() -> list[dict] | None:
