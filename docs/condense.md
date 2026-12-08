@@ -73,13 +73,16 @@ python -m desc_utils.run condense --spec specs/lnih2_pyox.yaml
 
 ## Transfer
 
-Only the geometry and the condensed file travel, about 0.5 MB per conformer; everything else stays on the
-cluster. The library folder lands as `DATA/<LIB>/`: no slash after `<LIB>` on the cluster side, or its
-content spills straight into `DATA/`. The folders of jobs that produced nothing yet come along empty, on
-purpose: that is how the laptop knows the molecule has conformers still to come.
+The source is the library folder (`library_dir` of the config), not `ensembles_dir`. Only the geometry and
+the condensed file travel, about 0.5 MB per conformer; everything else stays on the cluster, and the
+`ensembles/` (default location of `ensembles_dir`) and `_jobs/` trees are skipped. The library folder lands as
+`DATA/<LIB>/`: no slash after `<LIB>` on the cluster side, or its content spills straight into `DATA/`.
+The folders of jobs that produced nothing yet come along empty, on purpose: that is how the laptop knows
+the molecule has conformers still to come.
 
 ```bash
-rsync -avz --include='*/' --include='optimization.xyz' --include='orca_condensed.json' \
+rsync -avz --exclude='ensembles/' --exclude='_jobs/' \
+      --include='*/' --include='optimization.xyz' --include='orca_condensed.json' \
       --exclude='*' <user>@<cluster>:/path/to/<LIB>  DATA/
 ```
 
