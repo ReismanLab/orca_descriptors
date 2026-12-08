@@ -16,7 +16,11 @@ ORCA stage of a molecule (``metadata["orca_stage"]["status"]``):
 Conformer (``metadata["conformers"][conf]["status"]``):
   ``skipped_topology`` (pruning.topology: another species than the graph), ``skipped_energy_filter``,
   ``skipped_no_energy``, ``skipped_duplicate`` / ``skipped_not_representative`` (pruning.method),
-  ``prepared``, ``submitted``, ``running``, ``completed``, ``failed``, ``timeout``
+  ``prepared``, ``submitted``, ``running``, ``completed``, ``failed``, ``timeout``,
+  ``deferred`` (prepared, but sbatch refused the array - usually the per-user limit on submitted jobs;
+  ``reason`` holds what sbatch said). ``submit`` takes a deferred conformer again, like a failed one.
+  A conformer left at ``prepared`` with no ``slurm_array_job_id`` never reached the queue either
+  (a prepare task that died before recording ``deferred``): ``status`` calls it stranded.
 ``cancel`` writes ``failed`` with ``reason: cancelled`` (and ``cancelled_at``): a cancelled step is a failed
 step, and ``submit`` relaunches both alike.
 """
@@ -39,7 +43,7 @@ SKIPPED_CONFORMER = {"skipped_topology", "skipped_energy_filter", "skipped_no_en
                      "skipped_not_representative"}
 OK_CONFORMER = {"completed"} | SKIPPED_CONFORMER
 PENDING_CONFORMER = {"submitted", "running"}
-BAD_CONFORMER = {"failed", "timeout", "prepared"}
+BAD_CONFORMER = {"failed", "timeout", "prepared", "deferred"}
 STAGE_WAITING = {"queued"}
 STAGE_BLOCKED = {"ensemble_missing", "ensemble_failed", "not_applicable", "ensemble_changed", "failed"}
 
@@ -133,11 +137,27 @@ def molecule_state(meta: dict) -> tuple[str, str]:
     pending = sorted(c for c, s in statuses.items() if s in PENDING_CONFORMER)
     if pending:
         return "in_progress", f"{len(pending)} ORCA job(s) submitted or running"
+    unqueued = never_queued(conformers)
+    if unqueued:
+        reasons = {(conformers[c] or {}).get("reason") for c in unqueued} - {None}
+        return "incomplete", (f"{len(unqueued)} conformer(s) never reached the queue (deferred or stranded)"
+                              + (f": {sorted(reasons)[0]}" if reasons else "") + "; run submit again")
     bad = sorted(c for c, s in statuses.items() if s not in OK_CONFORMER)
     if bad:
         return "incomplete", "conformer(s) not completed: " + ", ".join(f"{c}={statuses[c]}" for c in bad)
     n_done = sum(1 for s in statuses.values() if s == "completed")
     return "complete", f"{n_done} conformer(s) completed, {len(statuses) - n_done} skipped"
+
+
+def is_stranded(rec: dict | None) -> bool:
+    """``prepared`` without the job id ``prepare`` writes once sbatch accepted the array."""
+    rec = rec or {}
+    return rec.get("status") == "prepared" and not rec.get("slurm_array_job_id")
+
+
+def never_queued(conformers: dict) -> list[str]:
+    """The conformers that are ``deferred`` or stranded: prepared, but never in the SLURM queue."""
+    return sorted(c for c, v in conformers.items() if (v or {}).get("status") == "deferred" or is_stranded(v))
 
 
 # ----------------------------------------------------------------------------- registry
