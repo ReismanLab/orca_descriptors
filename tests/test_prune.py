@@ -191,8 +191,8 @@ def test_an_unknown_prune_key_is_refused():
 def test_descriptor_columns_that_are_empty_for_every_conformer_are_named(capsys):
     """`aggregate` drops all-NaN columns, so a descriptor family that produced nothing simply does
     not appear in the spreadsheet and the run looks clean. That is how a g-xTB library was
-    extracted with all 21 Fukui columns empty - the redox family's `cm5` prefix cannot fill on
-    g-xTB output (no Hirshfeld charges to derive CM5 from) while the IP/EA/hardness columns of the
+    extracted with all 21 Fukui columns empty - the redox family's Hirshfeld-derived prefix cannot
+    fill on g-xTB output (no Hirshfeld charges) while the IP/EA/hardness columns of the
     same family filled normally and hid it.
     """
     import sys as _sys
@@ -203,13 +203,13 @@ def test_descriptor_columns_that_are_empty_for_every_conformer_are_named(capsys)
     df = pd.DataFrame({
         "path": ["a", "b"], "inchikey": ["M", "M"],
         "%Vbur_atom_Ni_radius_3.5": [41.2, 40.8],
-        "fplus_cm5_Ni": [np.nan, np.nan],
-        "fminus_cm5_Ni": [np.nan, np.nan],
+        "fplus_hirshfeld_Ni": [np.nan, np.nan],
+        "fminus_hirshfeld_Ni": [np.nan, np.nan],
     })
     _report_empty_columns(df, SimpleNamespace(labels=["Ni"]))
     err = capsys.readouterr().err
     assert "2 of 3" in err
-    assert "fplus_cm5_Ni" in err and "fminus_cm5_Ni" in err
+    assert "fplus_hirshfeld_Ni" in err and "fminus_hirshfeld_Ni" in err
     assert "%Vbur" not in err
 
 

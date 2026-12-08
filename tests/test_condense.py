@@ -103,7 +103,7 @@ def test_build_schema_and_size(condensed_tree):
     assert vib["modes"][0]["frequency_cm-1"] == -16.71 and vib["modes"][0]["ir_intensity_km_per_mol"] is None
     assert vib["modes"][1]["ir_intensity_km_per_mol"] == 0.73 and len(vib["modes"][1]["displacements"]) == 37
     npa = data["nbo"]["blocks"][0]["results"]["natural_population_analysis"]["atoms"]
-    assert data["charges"]["nbo"][1] == npa["2"]["charge"] and data["charges"]["cm5"] == data["charges"]["hirshfeld"]
+    assert data["charges"]["nbo"][1] == npa["2"]["charge"] and "cm5" not in data["charges"]
     assert data["properties"]["dipole"]["total"] == pytest.approx(2.9809792900395555 * c.AU_TO_DEBYE)
     assert data["properties"]["dipole"]["units"] == "debye" and data["properties"]["polarizability"]["iso"] > 0
     assert data["states"]["singlepoint"]["scf_energy_eh"] == -2497.275318481515
@@ -169,7 +169,7 @@ def test_roundtrip_inhouse_orca_columns(condensed_tree, numbering):
         charges = pd.DataFrame.from_dict(de.get_all_charges(df, LABELS, condensed_file=condensed_file), orient="index")
         nbo = de.get_all_nbo_properties(df, LABELS, condensed_file=condensed_file)
         redox = pd.DataFrame.from_dict(
-            de.get_redox_descriptors(df, LABELS, descriptorPrefixes=["nbo_charge", "cm5"],
+            de.get_redox_descriptors(df, LABELS, descriptorPrefixes=["nbo_charge", "hirshfeld"],
                                      nbo_block_map={"singlepoint": 1, "oxidation": 2, "reduction": 3},
                                      condensed_file=condensed_file),
             orient="index")
@@ -219,3 +219,15 @@ def test_descripytor_reads_condensed_json(condensed_tree, numbering):
     data = c.load_condensed(cond_dir / c.CONDENSED_FILENAME)
     assert vals["charge_NBO_Ni"] == pytest.approx(data["charges"]["nbo"][int(row["Ni"]) - 1], abs=1e-9)
     assert vals["dipole"] == pytest.approx(data["properties"]["dipole"]["total"], abs=1e-6)
+
+
+def test_cm5_redox_prefix_is_rejected():
+    """cm5 was a copy of hirshfeld (the CM5 correction was never implemented) and was removed;
+    a spec that still asks for it must say so instead of silently producing no Fukui columns."""
+    from desc_utils import spec as sp
+    problems = []
+    sp._validate_orca({"redox": {"atoms": ["A"], "prefixes": ["nbo_charge", "cm5"]}}, {"A"}, problems)
+    assert any("cm5 was removed" in p for p in problems)
+    problems = []
+    sp._validate_orca({"redox": {"atoms": ["A"]}}, {"A"}, problems)
+    assert problems == []

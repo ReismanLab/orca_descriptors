@@ -7,7 +7,7 @@ What every conformer folder contains after ORCA, what the descriptors read from 
 > `desc_utils.gxtb_condense` builds the same schema from a g-xTB run when the library uses
 > `dft.engine: gxtb` ([stages/6_dft.md](stages/6_dft.md#the-g-xtb-engine-dftengine-gxtb)). A g-xTB file
 > carries `producer.engine: g-xTB`, leaves `nbo.blocks` empty and `states.nmr` /
-> `properties.polarizability` null, and puts the g-xTB atomic charges in the `nbo` and `cm5` slots.
+> `properties.polarizability` null, and puts the g-xTB atomic charges in the `nbo` slot.
 > Everything on this page that describes the *reading* side applies to both.
 
 ## The ORCA compound job
@@ -98,7 +98,7 @@ Schema version 1; units in the key names; `null` when ORCA did not print a quant
 | `molecule` | atoms with Å coordinates, charge, multiplicity | `optimization.xyz` |
 | `states.<singlepoint / oxidation / reduction / nmr>` | SCF energy, electron counts, Mulliken / Loewdin / CHELPG / Hirshfeld charges, dipole (a.u.), polarizability, thermochemistry, NMR `siso` / `saniso`, MO energies and occupations (`singlepoint` only by default, `--mo-states`) | `<state>.property.json`, `<state>.json` |
 | `nbo.blocks[]` | `NBOProps.results` per NBO block: NPA, NAO occupancies, NBO summary, hybrids, NHO directionality, second-order perturbation, cycle info. Block 0 (neutral) in full; the cation and anion blocks keep NPA only unless `--nbo-full all`. A block where NBO ran without an analysis (atom limit, cut-off `FILE.47`) is stored with `level: failed` and its reason in `error`; block 0 failing stops the condenser | `calcParam.out` |
-| `properties`, `vibrations`, `charges` | DescriPyTor's JSON schema: dipole in Debye (singlepoint), polarizability, frequencies with unit-norm displacements per mode (translations and rotations dropped, IR intensities where printed), NPA / Hirshfeld / CM5 charges | derived from the above |
+| `properties`, `vibrations`, `charges` | DescriPyTor's JSON schema: dipole in Debye (singlepoint), polarizability, frequencies with unit-norm displacements per mode (translations and rotations dropped, IR intensities where printed), NPA / Hirshfeld charges | derived from the above |
 | `producer` | ORCA and NBO versions, host, time, git commit, size and mtime of every input file | |
 | `job` | `status` (`completed`, `running`, `failed`), `detail` (ORCA error line or SLURM kill reason), `checked_utc` | `calcParam.out` termination lines, `error_<jobid>.txt` |
 

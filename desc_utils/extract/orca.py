@@ -115,7 +115,7 @@ def extract_redox(df_num: pd.DataFrame, cfg: Mapping, repo_root: Path,
                   condensed_file: str | None = CONDENSED_FILENAME) -> pd.DataFrame:
     res = de.get_redox_descriptors(
         _with_repo_paths(df_num, repo_root), cfg["atoms"],
-        descriptorPrefixes=list(cfg.get("prefixes", ["cm5"])), nbo_block_map=cfg.get("nbo_block_map"),
+        descriptorPrefixes=list(cfg.get("prefixes", ["hirshfeld"])), nbo_block_map=cfg.get("nbo_block_map"),
         condensed_file=condensed_file,
     )
     return _to_frame(res, repo_root)
