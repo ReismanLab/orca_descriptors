@@ -35,7 +35,7 @@ from desc_utils.submit.source import Ensembles
 from desc_utils.submit.status import stage_statuses, status_table
 from desc_utils.submit.cost import cost_table
 from desc_utils.submit.tasks import (allocated_cpus, energy_window, orca_outcome, prepare_molecule, run_orca_conformer,
-                                     write_structure)
+                                     start_fresh_output, write_structure)
 
 LOT = "uma-s-1p2"
 LIGANDS = "CCO ethanol\nCC(C)O\nc1ccccc1 benzene\n"  # benzene gets no ensemble
@@ -792,7 +792,14 @@ def test_orca_task_records_and_status(tree, fake_sbatch, tmp_path, monkeypatch, 
     meta = records.load_metadata(tree["lib"], key)
     assert meta["conformers"]["conf_1"]["status"] == "completed"
     assert meta["conformers"]["conf_2"]["status"] == "submitted" and meta["conformers"]["conf_2"]["resubmitted_from"] == "failed"
+    failed_out = (tree["lib"] / key / "conf_2" / "calcParam.out").read_text()
     assert run_orca_conformer(cfg, key, "conf_2", orca_cmd=str(good)) == "completed"
+    # the rerun writes a calcParam.out of its own (one run, with the banner); the failed one is kept as .prev
+    conf2 = tree["lib"] / key / "conf_2"
+    assert (conf2 / "calcParam.out").read_text().count("fake orca") == 1
+    assert "ORCA TERMINATED NORMALLY" in (conf2 / "calcParam.out").read_text()
+    assert (conf2 / "calcParam.out.prev").read_text() == failed_out
+    assert records.load_metadata(tree["lib"], key)["conformers"]["conf_2"]["previous_output"] == "calcParam.out.prev"
     assert records.molecule_state(records.load_metadata(tree["lib"], key))[0] == "complete"
     assert status_table(cfg).set_index("inchikey").loc[key]["dft"] == "done"
 
@@ -1420,6 +1427,18 @@ def test_a_lot_at_another_multiplicity_sets_stage_6s(tree):
     assert ens.done and ens.multiplicity == 3 and ens.record["refine_multiplicity"] == 3
     base = Ensembles(Config.load(_rewrite(tree, library_dir="LIB_BASE"))).ensemble(InputMolecule.from_smiles("CCO"))
     assert base.multiplicity == 1 and "refine_multiplicity" not in base.record
+
+
+def test_start_fresh_output_keeps_one_previous_generation(tmp_path):
+    out = tmp_path / "calcParam.out"
+    assert start_fresh_output(out) is None                       # nothing there yet
+    out.write_text("")
+    assert start_fresh_output(out) is None and out.exists()      # an empty file is left in place
+    out.write_text("run 1")
+    assert start_fresh_output(out) == tmp_path / "calcParam.out.prev" and not out.exists()
+    out.write_text("run 2")
+    start_fresh_output(out)
+    assert (tmp_path / "calcParam.out.prev").read_text() == "run 2"  # one generation: run 1 is replaced
 
 
 # --------------------------------------------------------------------------- per-user submit limit

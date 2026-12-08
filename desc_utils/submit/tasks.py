@@ -445,6 +445,19 @@ def orca_outcome(out_path: Path, exit_code: int | None) -> dict:
 CANCELLED_AT_START = "cancelled_at_start"
 
 
+PREVIOUS_OUTPUT_SUFFIX = ".prev"
+
+
+def start_fresh_output(out_path: Path) -> Path | None:
+    """Move a non-empty ``out_path`` left by an earlier run to ``<name>.prev`` (replacing an older one), so
+    the next run writes a file of its own. Returns the moved file, or None when there was nothing to move."""
+    if not out_path.exists() or out_path.stat().st_size == 0:
+        return None
+    previous = out_path.with_name(out_path.name + PREVIOUS_OUTPUT_SUFFIX)
+    os.replace(out_path, previous)
+    return previous
+
+
 def run_orca_conformer(cfg: Config, inchikey: str, conformer: str, orca_cmd: str | None = None,
                        cpus: int | None = None, watch: TermWatch | None = None, packed: dict | None = None) -> str:
     """Run ORCA for one conformer folder and record the outcome. Returns the conformer status, or
@@ -473,10 +486,15 @@ def run_orca_conformer(cfg: Config, inchikey: str, conformer: str, orca_cmd: str
                "slurm_array_task_id": os.environ.get("SLURM_ARRAY_TASK_ID"), "host": os.uname().nodename, "cpus": cpus}
     if packed:
         job_env["packed"] = packed
-    records.update_metadata(lib, inchikey, {"conformers": {conformer: {
-        "status": "running", "started_at": records.now(), "orca_cmd": orca, **job_env}}})
-
     out_path = conf_dir / "calcParam.out"
+    # A rerun (resubmitted failure, timeout, hand rerun) must start a fresh calcParam.out: the output is
+    # written in append mode, and the condenser and orca_outcome read the *first* run in the file, so an old
+    # failed NBO block would shadow the new one. The previous output is kept next to it, one generation.
+    previous = start_fresh_output(out_path)
+    records.update_metadata(lib, inchikey, {"conformers": {conformer: {
+        "status": "running", "started_at": records.now(), "orca_cmd": orca, **job_env,
+        **({"previous_output": previous.name} if previous else {})}}})
+
     t0 = time.time()
     exit_code, timed_out = run_watching_for_term([orca, "calcParam.inp"], conf_dir, out_path,
                                                  env=SINGLE_THREAD_ENV if watch is not None else None, watch=watch)
