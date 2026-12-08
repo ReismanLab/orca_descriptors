@@ -104,7 +104,7 @@ descriptors:
       spin: both                      # open shell: alpha and beta NBOs both described
       p_frames:
         - {centre: Ca, plane: [Ha, Calk, Cipso], y_atom: Cipso}
-    redox: {atoms: [Ca, Ha, Calk, Cipso], prefixes: [nbo_charge, cm5], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
+    redox: {atoms: [Ca, Ha, Calk, Cipso], prefixes: [nbo_charge], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
   descripytor:
     input: {kind: json}
     charges: [Ca, Ha, Calk, Cipso]

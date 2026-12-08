@@ -86,11 +86,15 @@ cd $LIB && sbatch /groups/ReismanLab/orca_descriptors/scripts-for-orca-computati
 
 ### On the laptop: descriptors
 
-Only the geometry and the condensed file travel (about 0.5 MB per conformer). No slash after `<LIB>`.
+Copy the library folder (`library_dir` of the config), not `ensembles_dir`: the `conf_N/` folders are
+there, and the bceg ensembles are not needed on the laptop. Only the geometry and the condensed file travel
+(about 0.5 MB per conformer); the excludes skip the empty `ensembles/` (default location of `ensembles_dir`)
+and `_jobs/` trees. No slash after `<LIB>`.
 
 ```bash
 conda activate gp_env
-rsync -avz --include='*/' --include='optimization.xyz' --include='orca_condensed.json' \
+rsync -avz --exclude='ensembles/' --exclude='_jobs/' \
+      --include='*/' --include='optimization.xyz' --include='orca_condensed.json' \
       --exclude='*' <user>@<cluster>:/path/to/<LIB>  DATA/
 cp specs/lnih2_pyox.yaml specs/<LIB>.yaml         # closest example; small organics: specs/test_molecules_at1_at2.yaml
 nano specs/<LIB>.yaml                              # fields below

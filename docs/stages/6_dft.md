@@ -215,12 +215,12 @@ each kept conformer gets one `xtb` run per step instead of an ORCA compound job,
 `desc_utils.gxtb_condense` writes the same `orca_condensed.json` from the output.
 
 **One spec key does have to change: `descriptors.orca.redox.prefixes` must be `[mulliken]`.** g-xTB
-has no NPA, Hirshfeld or CM5 analysis, and `cm5` is *derived* from Hirshfeld charges, so with the
-default `[cm5]` (or with `nbo_charge`) every condensed Fukui column comes out empty — while
+has no NPA or Hirshfeld analysis, so with the default `[hirshfeld]` (or with `nbo_charge`) every
+condensed Fukui column comes out empty — while
 `Vertical_Ionization_Potential`, `Vertical_Electron_Affinity`, `Hardness`, `Electronegativity` and
 `Electrophilicity` of the same family fill normally, and `aggregate` drops the empty columns, so
 nothing in the spreadsheet says the Fukui indices are missing. Measured on a real g-xTB library:
-0 of 21 Fukui columns filled with `[cm5]`, 21 of 21 with `[mulliken]`. `extract` now names
+0 of 21 Fukui columns filled with the Hirshfeld-derived prefix, 21 of 21 with `[mulliken]`. `extract` now names
 descriptor columns that are empty for every conformer, which is the general guard.
 
 Nothing else on the laptop side changes: run the same spec and the same `desc_utils.run` commands. The
@@ -257,8 +257,8 @@ takes only the orbital energies and occupations. With the molden file those are 
 either way. Size: 0.3 MB uncompressed for a 35-atom Ni complex (0.12 MB gzipped), and it grows with the
 square of the basis size. Occupations count valence electrons only, as g-xTB does.
 
-**The charges.** g-xTB computes one set of atomic charges and has no NPA, Hirshfeld or CM5 analysis.
-Those charges are written to the `nbo` and `cm5` slots of the condensed file (and to `mulliken` inside
+**The charges.** g-xTB computes one set of atomic charges and has no NPA or Hirshfeld analysis.
+Those charges are written to the `nbo` slot of the condensed file (and to `mulliken` inside
 `states.*`), because those are the slots the descriptor families read. The columns are therefore still
 called `charge_NBO_Ni` and `mulliken_Ni` — convenient for comparing engines, but **a `charge_NBO_*`
 column in a g-xTB library holds a Mulliken-type charge, not an NPA one**. `charges.note` and

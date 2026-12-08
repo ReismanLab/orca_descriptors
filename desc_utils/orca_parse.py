@@ -381,53 +381,6 @@ class OrcaReader:
     def get_hirshfeld_charges(self, local_atom_index_map=None):
         self._extract_charges("Hirshfeld_Population_Analysis", "hirshfeld", local_atom_index_map=local_atom_index_map)
 
-    def get_cm5_charges(self, extended=True, atomradius_setting="hokru", local_atom_index_map=None):
-        if local_atom_index_map is None:
-            local_atom_index_map = self.atom_index_map
-        if not local_atom_index_map:
-            print("No atoms defined for CM5.")
-            return
-        geom = self._last_geometry()
-        if geom is None:
-            print("No geometry for CM5.")
-            return
-        hir_raw = self._nested_get(geom, ["Hirshfeld_Population_Analysis", 0, "AtomicCharges"])
-        atnos = self._nested_get(geom, ["Hirshfeld_Population_Analysis", 0, "ATNO"])
-        cart = self._nested_get(geom, ["Geometry", "Coordinates", "Cartesians"])
-        if hir_raw is None or atnos is None or cart is None:
-            print("Missing CM5 inputs.")
-            return
-        try:
-            hirshfeld_charges = [float(x[0]) for x in hir_raw]
-            z = [int(x[0]) for x in atnos]
-            xyz = [[float(x) * bohr_to_A, float(y) * bohr_to_A, float(zv) * bohr_to_A] for _, x, y, zv in cart]
-        except Exception as e:
-            print(f"Failed CM5 prep: {e}")
-            return
-        atomradius = [0.7] * 119
-        alpha = 2.474
-
-        # The CM5 pairwise correction is not implemented: _tij is 0 for every pair, so every
-        # cm5_<label> equals hirshfeld_<label> exactly: the CM5 correction is not implemented.
-        def _tij(i, j):
-            return 0.0
-        for idx, label in local_atom_index_map.items():
-            i = idx - 1
-            if i >= len(hirshfeld_charges):
-                self.results[f"cm5_{label}"] = None
-                continue
-            s = 0.0
-            for j in range(len(hirshfeld_charges)):
-                if i == j:
-                    continue
-                try:
-                    rij = math.dist(xyz[i], xyz[j])
-                    bij = math.exp(-alpha * (rij - atomradius[z[i]] - atomradius[z[j]]))
-                except Exception:
-                    continue
-                s += _tij(z[i], z[j]) * bij
-            self.results[f"cm5_{label}"] = hirshfeld_charges[i] + s
-
     # ---------------- Chemical shift tensors ----------------
     def get_saniso(self, local_atom_index_map=None):
         if local_atom_index_map is None:
@@ -474,7 +427,6 @@ class OrcaReader:
         self.get_loewdin_charges(local_atom_index_map)
         self.get_chelpg_charges(local_atom_index_map)
         self.get_hirshfeld_charges(local_atom_index_map)
-        self.get_cm5_charges(local_atom_index_map=local_atom_index_map)
 
 
     def get_scfenergy(self):
@@ -1326,11 +1278,11 @@ class NBOProps:
 
 
 class RedoxSet:
-    def __init__(self, neutralReader=None, cationReader=None, anionReader=None, descriptorPrefixes=["cm5"]):
+    def __init__(self, neutralReader=None, cationReader=None, anionReader=None, descriptorPrefixes=["hirshfeld"]):
         self.neutralReader = neutralReader
         self.cationReader = cationReader
         self.anionReader = anionReader
-        self.descriptorPrefixes = descriptorPrefixes or ["mulliken", "loewdin", "nbo_charge", "cm5", "chelpg", "hirshfeld"]
+        self.descriptorPrefixes = descriptorPrefixes or ["mulliken", "loewdin", "nbo_charge", "chelpg", "hirshfeld"]
         self.results = {}
         # Adopt atom list and labels from neutral reader if available
         self.atom_labels_map = {}

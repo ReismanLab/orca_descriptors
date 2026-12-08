@@ -99,7 +99,7 @@ descriptors:
     #                                               nbo_BDstar_pi_N1_any_occupancy_mean (pyridine pi*, partner unlabelled)
     #   nbo_e2_<donor>_to_<acceptor>           kcal/mol, summed over NBOs sharing a name, e.g.
     #                                               nbo_e2_BD_pi_C1_any_to_BDstar_pi_C2_N2 (pyridine -> oxazoline conjugation)
-    #                                               nbo_e2_LP_sp_N1_to_BDstar_sigma_Ni_H2  (trans influence; needs the trans block below)
+    #                                               nbo_e2_LP_sp_N1_to_BDstar_sigma_H2_Ni  (trans influence; needs the trans block below)
     #                                               nbo_e2_LP_dxz_Ni_to_BDstar_pi_C2_N2    (Ni back-donation into C=N pi*)
     # The atom order inside a name follows `atoms:` below. NBO prints E(2) pairs from 0.50 kcal/mol
     # (closed shell; 0.25 per spin open shell): a missing pair is 0 when the conformer has both
@@ -126,7 +126,7 @@ descriptors:
       drop_analysis_info: true
     redox:
       atoms: [H1, H2, C1, C2, N1, N2, Ni]
-      prefixes: [nbo_charge, cm5]
+      prefixes: [nbo_charge]
       nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}   # 1-based NBO block per job
   descripytor:                        # DescriPyTor `Molecules` families (Schema B key names)
     input: {kind: json}                 # <conf>/orca_condensed.json, written by desc_utils.condense

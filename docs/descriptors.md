@@ -42,7 +42,7 @@ enabled in the shipped specs. :x: not implemented yet.
 - Loewdin: `loewdin_X` :white_check_mark:
 - CHELPG: `chelpG_X` :white_check_mark:
 - Hirshfeld: `hirshfeld_X` :white_check_mark:
-- CM5: `cm5_X` :x: not implemented yet (the current column is a stub equal to `hirshfeld_X`)
+- CM5 is not computed (the former `cm5_X` columns were a copy of `hirshfeld_X` and were removed)
 - NBO / NPA charge: `npa_X_charge` :white_check_mark: / matches DescriPyTor `charge_NBO_X`
 
 **Orbital analysis** (NBO 7 block of `calcParam.out`, `descriptors.orca.nbo`)
@@ -166,9 +166,9 @@ go from ~19 MB to ~0.4 MB each per conformer, and the cubes the modelling app dr
 - Vertical ionization potential and electron affinity (Hartree): `Vertical_Ionization_Potential`, `Vertical_Electron_Affinity` :white_check_mark: (computed as `E(cation) − E(neutral)` and `E(neutral) − E(anion)`, positive for bound electrons)
 - Hardness, electronegativity, electrophilicity: `Hardness`, `Electronegativity`, `Electrophilicity` :white_check_mark:
 
-**Condensed Fukui functions** (`Z` = charge scheme listed in `redox.prefixes`: `nbo_charge`, `cm5`, `mulliken`, `loewdin`, `chelpG`, `hirshfeld`)
+**Condensed Fukui functions** (`Z` = charge scheme listed in `redox.prefixes`: `nbo_charge`, `mulliken`, `loewdin`, `chelpG`, `hirshfeld`; default `hirshfeld`)
 
-- `fplus_Z_X`, `fminus_Z_X`, `fzero_Z_X` :white_check_mark: (`Z = cm5` inherits the CM5 stub above)
+- `fplus_Z_X`, `fminus_Z_X`, `fzero_Z_X` :white_check_mark:
 
 **NMR** (`nmr.property.json`, GIAO)
 
@@ -200,7 +200,7 @@ ORCA families.
 
 - NBO charge: `charge_NBO_X` :white_check_mark: / matches `npa_X_charge`
 - NBO charge difference: `charge_NBO_diff_X-X` :white_check_mark:
-- Hirshfeld / CM5 charges through DescriPyTor :x: not implemented yet (the pseudo-Gaussian log does not carry them; use the ORCA side)
+- Hirshfeld charges through DescriPyTor :x: not implemented yet (the pseudo-Gaussian log does not carry them; use the ORCA side)
 
 **Vibrations** (frequencies and normal modes of the `frequency` step)
 
@@ -239,7 +239,6 @@ Descriptor definitions
 - **Covalent radii** (metal connectivity in DescriPyTor). Cordero, B. et al. *Dalton Trans.* **2008**, 2832, [10.1039/b801115j](https://doi.org/10.1039/b801115j).
 - **Hirshfeld charges.** Hirshfeld, F. L. *Theor. Chim. Acta* **1977**, *44*, 129, [10.1007/BF00549096](https://doi.org/10.1007/BF00549096).
 - **CHELPG.** Breneman, C. M.; Wiberg, K. B. *J. Comput. Chem.* **1990**, *11*, 361, [10.1002/jcc.540110311](https://doi.org/10.1002/jcc.540110311).
-- **CM5** (target of the not-yet-implemented column). Marenich, A. V.; Jerome, S. V.; Cramer, C. J.; Truhlar, D. G. *J. Chem. Theory Comput.* **2012**, *8*, 527, [10.1021/ct200866d](https://doi.org/10.1021/ct200866d).
 - **NPA / NBO.** Reed, A. E.; Weinstock, R. B.; Weinhold, F. *J. Chem. Phys.* **1985**, *83*, 735, [10.1063/1.449486](https://doi.org/10.1063/1.449486); Reed, A. E.; Curtiss, L. A.; Weinhold, F. *Chem. Rev.* **1988**, *88*, 899, [10.1021/cr00088a005](https://doi.org/10.1021/cr00088a005).
 - **Fukui functions.** Parr, R. G.; Yang, W. *J. Am. Chem. Soc.* **1984**, *106*, 4049, [10.1021/ja00326a036](https://doi.org/10.1021/ja00326a036); condensed form: Yang, W.; Mortier, W. J. *J. Am. Chem. Soc.* **1986**, *108*, 5708, [10.1021/ja00279a008](https://doi.org/10.1021/ja00279a008).
 - **Hardness, electronegativity, electrophilicity.** Parr, R. G.; Pearson, R. G. *J. Am. Chem. Soc.* **1983**, *105*, 7512, [10.1021/ja00364a005](https://doi.org/10.1021/ja00364a005); Parr, R. G.; Szentpály, L. v.; Liu, S. *J. Am. Chem. Soc.* **1999**, *121*, 1922, [10.1021/ja983494x](https://doi.org/10.1021/ja983494x).

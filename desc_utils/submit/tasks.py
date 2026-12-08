@@ -18,6 +18,7 @@ import re
 import shutil
 import signal
 import subprocess
+import sys
 import threading
 import time
 import traceback
@@ -263,7 +264,7 @@ def prepare_molecule(cfg: Config, inchikey: str, input_smiles: str, force: bool 
         "dft": dft_record, "conformers": conformer_records,
         "orca_stage": {"status": "prepared", "reason": "", "prepared_at": records.now(),
                        "n_conformers_in_ensemble": len(ens.conformers), "n_replicates": cfg.replicates,
-                       "n_skipped_topology": n_topo,
+                       "n_skipped_topology": n_topo, "n_deferred": 0,
                        **({"pruning_method": method_summary} if method_summary else {}),
                        "n_to_run": len(to_run)},
     })
@@ -273,7 +274,23 @@ def prepare_molecule(cfg: Config, inchikey: str, input_smiles: str, force: bool 
     if submit_jobs:
         writer = slurm.write_gxtb_array if gxtb_engine else slurm.write_orca_array
         script, _ = writer(cfg, cfg.jobdir, inchikey, to_run)
-        job_id = slurm.sbatch(script)
+        try:
+            job_id = slurm.sbatch(script)
+        except RuntimeError as exc:
+            # Without this the prepare task died here and its conformers stayed at "prepared", which
+            # reads like "waiting in the queue": the per-user submit limit stranded 52 647 conformers
+            # that way. Record what happened instead; the next `submit` takes them again.
+            limit = slurm.is_submit_limit(str(exc))
+            reason = ("sbatch refused the array: per-user limit on submitted jobs reached" if limit
+                      else "sbatch refused the array") + f" ({str(exc).strip()[-300:]})"
+            records.update_metadata(lib, inchikey, {
+                "conformers": {c: {"status": "deferred", "reason": reason, "deferred_at": records.now(),
+                                   "deferred_script": str(script)} for c in to_run},
+                "orca_stage": {"n_deferred": len(to_run)}})
+            print(f"{inchikey}: {len(to_run)} conformer(s) NOT submitted, recorded as deferred: {reason}\n"
+                  f"  They need re-submission: run `orcadesc submit <config>` again once the queue has room.",
+                  file=sys.stderr)
+            return "deferred"
         # with batching, element i runs the i-th chunk of dft.gxtb.batch_size / slurm.orca_batch.batch_size conformers
         per_element = (cfg.gxtb.get("batch_size") or 1) if gxtb_engine else ((cfg.orca_batch or {}).get("batch_size") or 1)
         records.update_metadata(lib, inchikey, {"conformers": {

@@ -1439,3 +1439,90 @@ def test_start_fresh_output_keeps_one_previous_generation(tmp_path):
     out.write_text("run 2")
     start_fresh_output(out)
     assert (tmp_path / "calcParam.out.prev").read_text() == "run 2"  # one generation: run 1 is replaced
+
+
+# --------------------------------------------------------------------------- per-user submit limit
+QOS_ERROR = ("sbatch --parsable orca.sbatch failed (1): sbatch: error: Batch job submission failed: Job violates "
+             "accounting/QOS policy (job submit limit, user's size and/or time limits)")
+
+
+def test_refused_array_is_recorded_as_deferred_and_resubmitted(tree, fake_sbatch, monkeypatch, capsys):
+    """sbatch refusing a molecule's array (the per-user submit limit) used to kill the prepare task and leave
+    its conformers at "prepared", which reads like "queued". They are now recorded as deferred, the task
+    fails visibly, and the next submit takes them again."""
+    cfg = _frozen(tree, fake_sbatch)
+    key = tree["keys"]["CCO"]
+
+    def refuse(script, dependency=None):
+        raise RuntimeError(QOS_ERROR)
+
+    monkeypatch.setattr(slurm, "sbatch", refuse)
+    assert prepare_molecule(cfg, key, "CCO") == "deferred"
+    assert "need re-submission" in capsys.readouterr().err
+    meta = records.load_metadata(tree["lib"], key)
+    for c in ("conf_1", "conf_2"):
+        rec = meta["conformers"][c]
+        assert rec["status"] == "deferred" and "per-user limit on submitted jobs" in rec["reason"]
+    assert meta["conformers"]["conf_3"]["status"] == "skipped_energy_filter"
+    assert meta["orca_stage"]["n_deferred"] == 2
+    state, reason = records.molecule_state(meta)
+    assert state == "incomplete" and "2 conformer(s) never reached the queue" in reason
+    row = status_table(cfg).set_index("inchikey").loc[key]
+    assert row["dft"] == "deferred" and row["_counts"]["deferred"] == 2
+
+    # the queue has room again: the same molecule is prepared and submitted, its deferral cleared
+    monkeypatch.setattr(slurm, "sbatch", lambda script, dependency=None: "2001")
+    assert prepare_molecule(cfg, key, "CCO") == "prepared"
+    meta = records.load_metadata(tree["lib"], key)
+    rec = meta["conformers"]["conf_1"]
+    assert rec["status"] == "submitted" and rec["resubmitted_from"] == "deferred" and rec["reason"] is None
+    assert meta["orca_stage"]["n_deferred"] == 0
+    assert records.molecule_state(meta)[0] == "in_progress"
+
+
+def test_prepared_conformer_without_job_id_is_stranded(tree, fake_sbatch, capsys):
+    """Libraries hit before the deferred status existed: "prepared" with no job id never reached the queue."""
+    from desc_utils.submit.status import print_status
+    cfg = _frozen(tree, fake_sbatch)
+    key = tree["keys"]["CCO"]
+    assert prepare_molecule(cfg, key, "CCO", submit_jobs=False) == "prepared"
+    meta = records.load_metadata(tree["lib"], key)
+    assert records.never_queued(meta["conformers"]) == ["conf_1", "conf_2"]
+    assert "never reached the queue" in records.molecule_state(meta)[1]
+    row = status_table(cfg).set_index("inchikey").loc[key]
+    assert row["dft"] == "deferred" and row["_counts"]["stranded"] == 2
+    capsys.readouterr()
+    print_status(cfg)
+    out = capsys.readouterr().out
+    assert "2 conformer(s) never reached the SLURM queue (deferred 0, stranded 2)" in out
+    assert "need re-submission" in out
+
+
+def test_submit_warns_when_the_queue_has_no_room(tree, fake_sbatch, monkeypatch, capsys):
+    monkeypatch.setattr(slurm, "submit_limit", lambda: (10, "normal"))
+    monkeypatch.setattr(slurm, "queued_count", lambda: 5)
+    assert main(["submit", str(tree["cfg"]), "--dry-run"]) == 0
+    out, err = capsys.readouterr()
+    # 3 prepare elements + 3 + 3 conformers of the two ensembles (benzene has none yet), one per element
+    assert "adds at most 9 job(s): 3 prepare, 0 bceg, 6 DFT array element(s) for 6 conformer(s)" in out
+    assert "1 molecule(s) without an ensemble yet are not counted" in out
+    assert "limit 10 (QOS normal), 5 already queued, room 5" in out
+    assert "recorded as `deferred` and need re-submission" in err
+    assert "slurm.orca_batch.batch_size: 3 or more" in err
+
+
+def test_submit_with_room_or_without_slurm_does_not_warn(tree, fake_sbatch, monkeypatch, capsys):
+    monkeypatch.setattr(slurm, "submit_limit", lambda: (10000, "normal"))
+    monkeypatch.setattr(slurm, "queued_count", lambda: 120)
+    assert main(["submit", str(tree["cfg"]), "--dry-run"]) == 0
+    out, err = capsys.readouterr()
+    assert "room 9880" in out and "WARNING" not in err
+    monkeypatch.setattr(slurm, "submit_limit", lambda: None)
+    assert main(["submit", str(tree["cfg"]), "--dry-run"]) == 0
+    assert "submit limit unknown here" in capsys.readouterr().out
+
+
+def test_submit_limit_message_is_recognised():
+    assert slurm.is_submit_limit(QOS_ERROR)
+    assert slurm.is_submit_limit("sbatch: error: QOSMaxSubmitJobPerUserLimit")
+    assert not slurm.is_submit_limit("sbatch: error: invalid partition specified: gpu2")

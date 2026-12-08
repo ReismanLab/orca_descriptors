@@ -36,7 +36,7 @@ descriptors:
       use_cached_json: true
     charges: {atoms: [at1, at2], basename: singlepoint}
     nbo: {atoms: [at1, at2], basename: singlepoint, homo_lumo_rank_range: [1, 2, 3, 4, 5], drop_analysis_info: true}
-    redox: {atoms: [at1, at2], prefixes: [nbo_charge, cm5], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
+    redox: {atoms: [at1, at2], prefixes: [nbo_charge], nbo_block_map: {singlepoint: 1, oxidation: 2, reduction: 3}}
   descripytor:
     input: {kind: json}                 # <conf>/orca_condensed.json, written by desc_utils.condense
     charges: [at1, at2]

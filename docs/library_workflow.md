@@ -80,6 +80,21 @@ A rerun ORCA conformer starts a fresh `calcParam.out`: the output of the earlier
 new run would be appended after the old one, and the condenser, which reads the first run in the file, would
 see the old, failed NBO block again.
 
+### The limit on submitted jobs
+
+SLURM caps the jobs one user can have queued (QOS `MaxSubmitJobsPU`: 10 000 on `normal` at Caltech),
+and every array element counts as one job. `submit` says how many jobs it is about to add (prepare
+elements, bceg tasks, DFT array elements for the conformers of the ensembles that exist, before the energy
+window and pruning) and how much room the limit leaves, from `sacctmgr` and `squeue`. When it does not
+fit, it warns and suggests a `batch_size` (`slurm.orca_batch.batch_size`, or `dft.gxtb.batch_size`) that
+would; it still submits.
+
+Past the limit sbatch refuses a molecule's array. Its conformers are then recorded as `deferred`, with
+sbatch's message as `reason`, and its prepare element fails (visible in `sacct`). They **need
+re-submission**: run `orcadesc submit <LIB>.yaml` again once the queue has drained, which takes deferred
+conformers like failed ones. `orcadesc status` shows them as `dft: deferred` and counts them, together
+with conformers left at `prepared` with no job id (`stranded`: libraries hit before `deferred` existed).
+
 ### Cancelling a library
 
 ```bash

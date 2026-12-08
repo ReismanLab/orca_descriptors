@@ -107,6 +107,8 @@ def cmd_submit(args) -> int:
             return 2
         print(f"bceg: {len(tasks)} task(s) pending for this selection")
     print(f"orca: {'on' if cfg.orca_on else 'off'}; {len(selected)} molecule(s) to prepare, {len(skipped)} skipped")
+    if selected or (cfg.run_bceg and tasks):
+        check_queue_room(cfg, source, molecules, selected, len(tasks) if cfg.run_bceg else 0, args)
     if args.dry_run:
         return 0
     if not selected and not (cfg.run_bceg and tasks):
@@ -157,6 +159,66 @@ def cmd_submit(args) -> int:
                            "submitted_at": records.now()}})
     print(f"prepare array {job_id} ({len(selected)} molecule(s))" + (f" after bceg jobs {', '.join(bceg_ids)}" if bceg_ids else ""))
     return 0
+
+
+def elements_per_conformer_batch(cfg: Config) -> tuple[int, str]:
+    """Conformers per stage-6 array element and the config key that sets it."""
+    if cfg.dft_engine == "gxtb":
+        return int(cfg.gxtb.get("batch_size") or 1), "dft.gxtb.batch_size"
+    return int((cfg.orca_batch or {}).get("batch_size") or 1), "slurm.orca_batch.batch_size"
+
+
+def check_queue_room(cfg: Config, source, molecules, selected: list[dict], n_bceg: int, args) -> dict:
+    """Say how many jobs this submit adds to the queue and warn when that is more than the room left
+    under the per-user submit limit (QOS ``MaxSubmitJobsPU``; every array element counts as one job).
+
+    Past the limit sbatch refuses: the prepare tasks then record those conformers as ``deferred`` and
+    they need a second ``submit``. The DFT count is an upper bound: it is taken before the energy window
+    and the pruning method, and molecules whose ensemble does not exist yet are not counted."""
+    per_element, key = elements_per_conformer_batch(cfg)
+    by_key = {m.inchikey: m for m in molecules}
+    n_conf = n_elements = n_unknown = 0
+    if cfg.orca_on:
+        for m in selected:
+            n = source.progress(by_key[m["inchikey"]])["n_conformers"] if m["inchikey"] in by_key else None
+            if n is None:
+                n_unknown += 1
+                continue
+            confs = (records.load_metadata(cfg.library_dir, m["inchikey"]).get("conformers") or {}).values()
+            kept = sum(1 for c in confs if ((c or {}).get("status") == "completed" and not args.rerun_completed)
+                       or ((c or {}).get("status") in records.PENDING_CONFORMER and not args.force))
+            left = max(int(n) - kept, 0)
+            n_conf += left
+            n_elements += -(-left // per_element)
+    n_prepare = len(selected) if cfg.orca_on else 0
+    total = n_prepare + n_bceg + n_elements
+    line = (f"queue: this submit adds at most {total} job(s): {n_prepare} prepare, {n_bceg} bceg, "
+            f"{n_elements} DFT array element(s) for {n_conf} conformer(s) ({per_element} per element, {key}), "
+            f"before the energy window and pruning")
+    if n_unknown:
+        line += f"; {n_unknown} molecule(s) without an ensemble yet are not counted"
+    limit, queued = slurm.submit_limit(), slurm.queued_count()
+    out = {"total": total, "n_conformers": n_conf, "n_elements": n_elements, "limit": limit, "queued": queued}
+    if limit is None or queued is None:
+        print(line + "; submit limit unknown here (no sacctmgr/squeue), not checked")
+        return out
+    max_jobs, qos = limit
+    room = max_jobs - queued
+    print(line + f"; limit {max_jobs} (QOS {qos}), {queued} already queued, room {room}")
+    if total <= room:
+        return out
+    fixed = n_prepare + n_bceg
+    if room - fixed > 0 and n_conf:
+        fit = -(-n_conf // (room - fixed))
+        advice = (f"To fit now, set {key}: {max(fit, per_element + 1)} or more (fewer, larger elements), "
+                  f"or wait for the queue to drain.")
+    else:
+        advice = "The queue has no room for this submit at all: wait for it to drain."
+    print(f"WARNING: {total} job(s) is more than the {room} the submit limit leaves. sbatch will refuse the "
+          f"arrays past the limit: their conformers are recorded as `deferred` and need re-submission (run "
+          f"`orcadesc submit {args.config}` again once the queue has room; `orcadesc status` counts them). "
+          f"{advice}", file=sys.stderr)
+    return out
 
 
 def level_of_theory_set(lot) -> bool:
