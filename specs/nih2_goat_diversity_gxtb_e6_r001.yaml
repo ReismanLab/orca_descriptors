@@ -56,8 +56,10 @@ numbering:
         required: false
       # Stage 3: PyOx orientation. Overrides N1/C1/C2/N2 so N1 is the pyridine nitrogen and N2 the
       # oxazoline one. Not required: other ligands keep their stage-1 or stage-2 labels.
+      # [#7,#8]: oxazoline OR imidazoline; with [#8] alone the pyridine-imidazolines, which the annotator
+      # classes as pyox, never matched and kept N1 on the imidazoline N (fixed 2026-12-02)
       - name: pyox_orient
-        smarts: "[#7]~1(~[#28]~2)~[#6](~[#6]3~[#7]2~[#6]~[#6]~[#8]~3)~[#6]~[#6]~[#6]~[#6]1"
+        smarts: "[#7]~1(~[#28]~2)~[#6](~[#6]3~[#7]2~[#6]~[#6]~[#7,#8]~3)~[#6]~[#6]~[#6]~[#6]1"
         roles: {N1: 0, C1: 2, C2: 3, N2: 4}
         required: false
   orient: []
@@ -67,6 +69,9 @@ numbering:
     mode: strip_atoms                 #   NOT `geometry`: bond orders perceived from a metal complex
     strip: [Ni]                       #   give the dihydro tautomer, whose InChIKey no longer matches
                                       #   the folder and which no descriptor library can be joined on.
+  # another species is not described: bceg.topology defaults (allow agostic only) against structure.mol;
+  # drops the H2 sigma-complexes (H-H bond, third N on Ni) and ligand rearrangements as topology_changed
+  topology: true
   energy:
     source: xyz_comment               # `energy=<hartree>` of the extended-xyz comment line
     key: energy
@@ -143,6 +148,15 @@ descriptors:
     radii: CPK
     drop_atoms: []
 
+# The centre must still be the square-planar L-Ni(H)2 the labels assume: Houser's tau4 on the two
+# hydrides and the two donors, 0 square planar, 1 tetrahedral. A conformer further than 0.3 from 0
+# is geometry_rejected (recorded, left out of the descriptors). Same block as the DFT specs.
+geometry:
+  enabled: true
+  centre: Ni
+  donors: [H1, H2, N1, N2]
+  shape: square_planar
+  max_deviation: 0.3
 # N1/N2 by BUNNY's convention rather than by SMARTS match order: the bulkier donor is N2,
 # decided on each molecule's lowest-energy conformer from the buried-volume hemispheres
 # and applied to all of its conformers. PyOx keeps its own rule (N1 aromatic).
@@ -153,6 +167,9 @@ hemisphere:
   exclude: [H1, H2]
   radius: 6.5                         # the deciding sphere, not the descriptor one
   skip_classes: [pyox]
+  # N1/N2 copied from the DFT library of the same conformers, so the two tables pair up: deciding
+  # here, on the lowest UMA-energy conformer, can flip a near-symmetric ligand (2026-12-02)
+  follow: 20261202_nih2_goat_diversity_wb97mv_tzvp_sp_e6_r001_atom_numbering_results.csv
 
 # Which donor each hydride sits opposite. The SMARTS stages number the two hydrides in match
 # order, which on this library meant the atom's position in the xyz file, so `Ni-H1` named a
