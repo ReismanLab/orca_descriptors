@@ -69,19 +69,27 @@ if [[ ! -d $REPO/desc_utils ]]; then
     exit 2
 fi
 
-module load python                  # any python 3.8 or newer
+# The system python3 is enough: condense uses the standard library only (3.8 or newer). No
+# `module load python`: on the compute nodes that module needs a tar/1.34 module that is not there,
+# and the job dies before condensing anything. Set PYTHON (sbatch --export=ALL,PYTHON=...) to use
+# another interpreter.
+PYTHON=${PYTHON:-python3}
+if ! "$PYTHON" -c 'import sys; sys.exit(sys.version_info < (3, 8))' 2>/dev/null; then
+    echo "$PYTHON is missing or older than 3.8; set PYTHON=/path/to/python3 (sbatch --export=ALL,PYTHON=...)" >&2
+    exit 2
+fi
 
 # One worker per allocated core, whatever --cpus-per-task above ends up being.
 JOBS=${SLURM_CPUS_PER_TASK:-4}
 
 echo "library: $LIB"
 echo "repo:    $REPO"
-echo "python:  $(python -V 2>&1), $JOBS worker(s)"
+echo "python:  $("$PYTHON" -V 2>&1) ($(command -v "$PYTHON")), $JOBS worker(s)"
 (( ${#EXTRA[@]} )) && echo "options: ${EXTRA[*]}"
 
 # The check still runs when a conformer failed: one dead ORCA job out of three hundred should not
 # hide the state of the other 299. The job itself fails if either command did.
 status=0
-PYTHONPATH=$REPO python -m desc_utils.condense --root "$LIB" --jobs "$JOBS" ${EXTRA[@]+"${EXTRA[@]}"} || status=1
-PYTHONPATH=$REPO python -m desc_utils.condense --root "$LIB" --check || status=1
+PYTHONPATH=$REPO "$PYTHON" -m desc_utils.condense --root "$LIB" --jobs "$JOBS" ${EXTRA[@]+"${EXTRA[@]}"} || status=1
+PYTHONPATH=$REPO "$PYTHON" -m desc_utils.condense --root "$LIB" --check || status=1
 exit $status
